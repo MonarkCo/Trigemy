@@ -467,6 +467,8 @@ function autoRevize() {
    şu an hazırlananlar (kurguda + düzeltiliyor), sırada olanlar, tamamlananlar. Her yerde aynı 5 adımlık çizgi.
    Bir videoya basınca tam sayfa açılır: solda video, sağda notlar. */
 const yon = () => isAdmin() || S.edit;
+// pano sahibi: Claude'a dair yazıları ve düzeltme planını yalnız o görür (erişim anahtarında sahip:true; pano.mjs sahip <id>)
+const sahip = () => !!S.myKeyId && !!((S.data.erisim || []).find((x) => x.id === S.myKeyId) || {}).sahip;
 // ekranda görünen aşama adları (veri kimlikleri değişmez: bekliyor / montajda / montajlandi / revize / yayinda)
 function gor(id) {
   const y = yon();
@@ -649,9 +651,9 @@ function renderTodo(all) {
   const it = [];
   for (const r of all.filter(sicak).sort((a, b) => sonRevTs(b) - sonRevTs(a))) {
     const a = asamaOf(r), plan = planOf(r.id), n = yeniRevler(r).length;
-    it.push(plan && a === "onay"
+    it.push(plan && a === "onay" && sahip()
       ? { s: "revize", ic: SV.note, b: `${r.egitmen} · düzeltme planı hazır`, t: `${(plan.maddeler || []).length} madde · onayınızı bekliyor`, btn: "Planı gör", warm: true, id: r.id }
-      : { s: "revize", ic: SV.note, b: `${r.egitmen} · ${n || revlerOf(r).length} yeni not geldi`, t: a === "analiz" ? "Claude notları okuyor" : "Claude okuyup plan çıkaracak", btn: "Aç", id: r.id });
+      : { s: "revize", ic: SV.note, b: `${r.egitmen} · ${n || revlerOf(r).length} yeni not geldi`, t: sahip() ? (a === "analiz" ? "Claude notları okuyor" : "Claude okuyup plan çıkaracak") : "Notlar inceleniyor", btn: "Aç", id: r.id });
   }
   for (const r of all.filter((x) => x.durum === "montajlandi" && etkin(x) === "yayinda")) it.push({ s: "yayinda", ic: SV.check, b: `${r.egitmen} videoyu onayladı`, t: "Değişiklik istemedi; Tamamlandı'ya geçti", btn: "Aç", id: r.id });
   for (const r of all.filter((x) => etkin(x) === "montajlandi")) {
@@ -904,7 +906,7 @@ function stampLabel() {
 const TURLER = [["kesim", "kesim"], ["aci", "açı"], ["ses", "ses"], ["slayt", "slayt / grafik"], ["renk", "renk"], ["cekim", "yeniden çekim"], ["diger", "diğer"]];
 const turAd = (t) => (TURLER.find((x) => x[0] === t) || [t, t])[1];
 function renderPlan(r) {
-  const box = $("#pg-plan"), p = r && isAdmin() ? planOf(r.id) : null;
+  const box = $("#pg-plan"), p = r && isAdmin() && sahip() ? planOf(r.id) : null;
   if (!p || etkin(r) !== "revize") { box.replaceChildren(); return; }
   const m = p.maddeler || [];
   const say = {}; for (const x of m) say[x.tur || "diger"] = (say[x.tur || "diger"] || 0) + 1;
@@ -940,7 +942,7 @@ function renderPlan(r) {
     }
   }
   box.replaceChildren(h("section", { class: "private" },
-    h("div", { class: "ph" }, ico(I.spark), "Claude'un düzeltme planı", h("span", { class: "lock-tag" }, ico(I.lock, 12), "Yalnız yönetici")),
+    h("div", { class: "ph" }, ico(I.spark), "Claude'un düzeltme planı", h("span", { class: "lock-tag" }, ico(I.lock, 12), "Yalnız siz görürsünüz")),
     h("p", { text: p.ozet || `${m.length} madde okundu ve kurgudaki yerlerine eşlendi.${soru ? ` ${soru} madde sizin kararınız.` : ""}` }),
     m.length ? h("div", { class: "kinds" }, TURLER.filter(([t]) => say[t]).map(([t, ad]) => h("div", null, h("b", { text: String(say[t]) }), ad))) : null,
     acts, m.length ? list : null));
@@ -1128,7 +1130,8 @@ for (const d of document.querySelectorAll("dialog")) d.addEventListener("click",
 const keysDlg = $("#dlg-keys");
 const siteUrl = () => location.origin + location.pathname;
 function renderKeys() {
-  const list = (S.data.erisim || []).slice().sort((a, b) => (a.olusturma || "").localeCompare(b.olusturma || ""));
+  // Claude'un anahtarı yalnız pano sahibinin listesinde görünür
+  const list = (S.data.erisim || []).filter((k) => sahip() || !/^claude\b/i.test(k.ad || "")).sort((a, b) => (a.olusturma || "").localeCompare(b.olusturma || ""));
   $("#key-list").replaceChildren(...list.map((k) => {
     const mine = k.id === S.myKeyId;
     const del = h("button", { class: "btn danger small", type: "button", text: "Sil", disabled: mine || list.length < 2,
@@ -1151,7 +1154,7 @@ function renderKeys() {
       h("div", { class: "key-actions" }, del, yes));
   }));
   $("#key-count").textContent = list.length + " anahtar";
-  $("#keyadmin-row").hidden = !isAdmin();
+  $("#keyadmin-row").hidden = !(isAdmin() && sahip());
 }
 $("#btn-keys").addEventListener("click", () => {
   $("#key-new").hidden = true; $("#f-keyname").value = ""; $("#f-keyadmin").checked = false; $("#key-err").textContent = "";
@@ -1159,7 +1162,7 @@ $("#btn-keys").addEventListener("click", () => {
 });
 $("#key-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const ad = $("#f-keyname").value.trim(), yon = $("#f-keyadmin").checked && isAdmin();
+  const ad = $("#f-keyname").value.trim(), yon = $("#f-keyadmin").checked && isAdmin() && sahip();
   if (!ad) { $("#key-err").textContent = "Anahtarın kimin için olduğunu yaz."; return; }
   if (!S.dek) return;
   $("#btn-keygen").disabled = true; $("#key-err").textContent = "";
