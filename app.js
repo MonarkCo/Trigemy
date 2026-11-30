@@ -656,6 +656,8 @@ function renderTodo(all) {
       : { s: "revize", ic: SV.note, b: `${r.egitmen} · ${n || revlerOf(r).length} yeni not geldi`, t: sahip() ? (a === "analiz" ? "Claude notları okuyor" : "Claude okuyup plan çıkaracak") : "Notlar inceleniyor", btn: "Aç", id: r.id });
   }
   for (const r of all.filter((x) => x.durum === "montajlandi" && etkin(x) === "yayinda")) it.push({ s: "yayinda", ic: SV.check, b: `${r.egitmen} videoyu onayladı`, t: "Değişiklik istemedi; Tamamlandı'ya geçti", btn: "Aç", id: r.id });
+  for (const r of all.filter((x) => etkin(x) === "montajda" && x.is && x.is.adim === "yukleme")) it.push({ s: "montajlandi", ic: SV.link, b: `${r.egitmen} · video hazır`, t: "Vimeo'ya yükleyip linkini ekleyin; hocaya gider", btn: "Link ekle", warm: true, id: r.id });
+  for (const r of all.filter((x) => etkin(x) === "revize" && asamaOf(x) === "hazir")) it.push({ s: "yayinda", ic: SV.link, b: `${r.egitmen} · düzeltmeler bitti`, t: "Yeni hali Vimeo'ya yükleyip linkini ekleyin", btn: "Link ekle", warm: true, id: r.id });
   for (const r of all.filter((x) => etkin(x) === "montajlandi")) {
     if (!vimeoParse(r.vimeo)) it.push({ s: "montajlandi", ic: SV.link, b: `${r.egitmen} · Vimeo linki eksik`, t: "Hoca videoyu izleyemiyor", btn: "Ekle", id: r.id });
     else { const g = gunFarki(sonDurumTs(r)); if (g >= 3 && !revlerOf(r).some((x) => x.ts > sonDurumTs(r))) it.push({ s: "montajlandi", ic: SV.clock, b: `${r.egitmen} · ${g} gündür not gelmedi`, t: "İlk kurgu izlenmemiş olabilir; hocaya hatırlatabilirsiniz", btn: "Aç", id: r.id }); }
@@ -665,7 +667,7 @@ function renderTodo(all) {
   box.replaceChildren(h("div", { class: "todo-h" }, ico(SV.bell), "Sizin yapmanız gerekenler", h("span", { class: "n", text: String(it.length) })),
     ...it.slice(0, 8).map((x) => h("div", { class: "titem", style: sv(x.s) }, h("span", { class: "ic" }, ico(x.ic)),
       h("p", null, h("b", { text: x.b }), h("span", { text: x.t })),
-      h("button", { class: "btn" + (x.warm ? " warm" : ""), type: "button", text: x.btn, onclick: () => openPage(x.id, x.btn === "Ekle" ? { focus: "#f-vimeo" } : {}) }))));
+      h("button", { class: "btn" + (x.warm ? " warm" : ""), type: "button", text: x.btn, onclick: () => openPage(x.id, x.btn === "Link ekle" ? { focus: "#v-hizli" } : x.btn === "Ekle" ? { focus: "#f-vimeo" } : {}) }))));
 }
 
 /* ---------- video sayfası ---------- */
@@ -730,8 +732,9 @@ function renderPage(opts = {}) {
 
   // video ya da "henüz hazır değil"
   const v = vimeoParse(r.vimeo);
-  if (v) { $("#pg-pending").replaceChildren(); showMedia(v, opts); }
-  else { stopMedia(); $("#pg-pending").replaceChildren(pendingEl(r)); }
+  const vk = S.edit ? vimeoKutusu(r) : null;   // yönetici: Vimeo linkini yapıştırma kutusu en görünür yerde
+  if (v) { $("#pg-pending").replaceChildren(...(vk ? [vk] : [])); showMedia(v, opts); }
+  else { stopMedia(); $("#pg-pending").replaceChildren(...[vk, pendingEl(r)].filter(Boolean)); }
   renderPlan(r);
   $("#pg-admin").replaceChildren(...(S.edit ? [adminForm(r)] : isAdmin() ? [h("p", { class: "muted", style: "margin:0;font-size:13.5px" }, "Aşamayı, Vimeo linkini ya da bilgileri değiştirmek için üstteki ", h("b", { text: "Düzenle" }), "'ye basın.")] : []));
   renderNotes(r);
@@ -1015,12 +1018,15 @@ function formKaydet(r) {
   val.vimeo = vv ? vv.url : "";
   const now = new Date().toISOString();
   if (r) {
+    // aşama elle değiştirilmediyse yeni Vimeo linki aşamayı kendiliğinden ilerletir
+    const ilerledi = val.durum === r.durum ? linkAsamasi(r.durum, r.vimeo, val.vimeo) : null;
+    if (ilerledi) val.durum = ilerledi;
     mutate(() => {
       if (r.durum !== val.durum) { r.gecmis.push({ durum: val.durum, tarih: now }); if (val.durum === "revize") r.rev = { asama: "geldi", tarih: now }; else delete r.rev; delete r.is; }
       delete r.disk;   // eski "medya başka diskte" alanı artık kullanılmıyor
       Object.assign(r, val, { guncelleme: now });
     }, `${val.egitmen} (${cekimAdi(val)}) güncellendi`);
-    toast("Kaydedildi.");
+    toast(ilerledi ? linkMesaji(ilerledi) : "Kaydedildi.");
   } else {
     const id = uid();
     mutate(() => S.data.cekimler.push({ id, ...val, guncelleme: now, gecmis: [{ durum: val.durum, tarih: now }] }), `${val.egitmen} (${cekimAdi(val)}) eklendi`);
@@ -1029,6 +1035,49 @@ function formKaydet(r) {
     try { history.replaceState({ v: id }, "", "#v=" + id); } catch {}
     renderPage();
   }
+}
+// Vimeo linki gelince aşama ilerler: kurgudaki video hocaya gider (Kontrolünüzde), düzeltilen videonun
+// yeni hali gelirse Tamamlandı. Link değişmediyse ya da kart başka aşamadaysa null.
+function linkAsamasi(durum, eski, yeni) {
+  if (!yeni || yeni === eski) return null;
+  if (durum === "bekliyor" || durum === "montajda") return "montajlandi";
+  if (durum === "revize") return "yayinda";
+  return null;
+}
+const linkMesaji = (d) => d === "montajlandi" ? "Video hocaya gönderildi: kart Kontrolünüzde'ye geçti." : "Yeni hali yüklendi: kart Tamamlandı'ya geçti.";
+function linkKaydet(r, url, durum) {
+  const now = new Date().toISOString();
+  mutate(() => {
+    if (url) r.vimeo = url;
+    if (durum && r.durum !== durum) { r.durum = durum; r.gecmis.push({ durum, tarih: now }); delete r.rev; delete r.is; }
+    r.guncelleme = now;
+  }, `${r.egitmen} (${cekimAdi(r)}) Vimeo videosu`);
+  toast(durum ? linkMesaji(durum) : "Vimeo linki kaydedildi.");
+}
+// yönetici (düzenleme modu): videoyu Vimeo'ya yükledikten sonra linki tek adımda yapıştırma kutusu
+function vimeoKutusu(r) {
+  const st = etkin(r), var_ = !!vimeoParse(r.vimeo);
+  const kurgu = st === "bekliyor" || st === "montajda", duz = st === "revize";
+  if (!kurgu && !duz && var_) return null;
+  const inp = h("input", { id: "v-hizli", type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false", placeholder: "https://vimeo.com/…", "aria-label": "Vimeo linki" });
+  const hint = h("p", { class: "field-hint", role: "status" });
+  const gonder = h("button", { class: "btn pri", type: "button", text: kurgu ? "Kaydet ve hocaya gönder" : duz ? "Kaydet ve tamamla" : "Kaydet" });
+  const uygula = () => {
+    const v = vimeoParse(inp.value.trim());
+    if (!v) { hint.style.color = "var(--danger)"; hint.textContent = "Bu bir Vimeo linki değil. Ör. https://vimeo.com/123456789"; inp.focus(); return; }
+    linkKaydet(r, v.url, linkAsamasi(r.durum, r.vimeo, v.url) || (duz ? "yayinda" : null));
+  };
+  gonder.addEventListener("click", uygula);
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); uygula(); } });
+  inp.addEventListener("paste", () => setTimeout(() => { const v = vimeoParse(inp.value.trim()); hint.style.color = v ? "var(--ok)" : ""; hint.textContent = v ? "Video bulundu. Göndermek için düğmeye basın." : ""; }, 0));
+  const ayni = duz && var_ ? h("button", { class: "btn", type: "button", text: "Aynı linkte değiştirdim, tamamla", title: "Vimeo'da videoyu yeni haliyle değiştirdiyseniz (link aynı kaldıysa)" }) : null;
+  if (ayni) ayni.addEventListener("click", () => linkKaydet(r, null, "yayinda"));
+  return h("section", { class: "admin vbox", style: sv(kurgu ? "montajlandi" : "yayinda") },
+    h("h3", null, ico(SV.link), kurgu ? "Videoyu hocaya gönder" : "Düzeltilmiş hali yükle", h("small", { text: "yalnız montaj ekibi görür" })),
+    h("p", { class: "muted", style: "margin:0;font-size:13.5px", text: kurgu
+      ? "Videoyu Vimeo'ya yükleyip linkini yapıştırın. Hoca videoyu bu sayfada izler; kart Kontrolünüzde'ye geçer."
+      : "Yeni hali Vimeo'ya yükleyip linkini yapıştırın; kart Tamamlandı'ya geçer. Vimeo'da aynı videoyu değiştirdiyseniz alttaki düğme yeter." }),
+    h("div", { class: "crow" }, inp, gonder), hint, ayni);
 }
 function vimeoHint() {
   const raw = $("#f-vimeo").value.trim(), v = vimeoParse(raw), hint = $("#f-vimeo-hint");

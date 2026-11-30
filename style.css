@@ -329,6 +329,10 @@ button.ts:hover{background:var(--brand-soft);color:var(--brand)}
 .admin{background:var(--card);border:1px dashed var(--line2);border-radius:var(--r);padding:18px 20px;display:grid;gap:12px}
 .admin h3{font-size:15px;display:flex;align-items:center;gap:8px}
 .admin h3 small{color:var(--ink3);font-weight:500;font-size:13px}
+.vbox{border-style:solid;border-color:color-mix(in srgb,var(--s) 45%,var(--line));background:linear-gradient(160deg,var(--s-soft),var(--card) 70%)}
+.vbox .crow input{flex:1;min-width:200px}
+.vbox h3 svg{color:var(--s)}
+.vbox > .btn{justify-self:start}
 .admin .acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 label{display:grid;gap:5px;font-size:13px;font-weight:600;color:var(--ink2)}
 input:not([type=checkbox]):not([type=file]),select,textarea{border:1px solid var(--line2);border-radius:10px;padding:9px 12px;background:var(--bg);font-weight:500;color:var(--ink);width:100%;min-width:0}
