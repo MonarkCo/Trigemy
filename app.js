@@ -475,13 +475,16 @@ function gor(id) {
   return ({
     bekliyor:    { ad: "Sırada",       kisa: "Sırada",    renk: "sirada",   acik: "Çekim bize ulaştı, kurgu sırası bekliyor." },
     montajda:    { ad: "Kurguda",      kisa: "Kurguda",   renk: "kurgu",    acik: "Ses, kesimler, açılar, slaytlar ve renk hazırlanıyor." },
-    montajlandi: { ad: y ? "Hoca kontrolünde" : "Kontrolünüzde", kisa: "Kontrolde", renk: "izleme", acik: y ? "İlk kurgu gönderildi, hocanın notları bekleniyor." : "İlk kurgu hazır. İzleyip notlarınızı bırakın." },
+    montajlandi: { ad: y ? "Hocaya gönderildi" : "Kontrolünüzde", kisa: "Kontrolde", renk: "izleme", acik: "İlk kurgu hazır. İzleyip notlarınızı bırakın." },
     revize:      { ad: "Düzeltiliyor", kisa: "Düzeltme",  renk: "duzeltme", acik: "Notlar tek tek uygulanıyor." },
     yayinda:     { ad: "Tamamlandı",   kisa: "Bitti",     renk: "bitti",    acik: "Videonun son hali hazır." },
   })[id] || { ad: id, kisa: id, renk: "sirada", acik: "" };
 }
 const sv = (id) => { const g = gor(id); return `--s:var(--c-${g.renk});--s-soft:var(--c-${g.renk}-s)`; };
-const DI = Object.fromEntries(DURUMLAR.map((d, i) => [d.id, i]));
+// Ekip (yönetici / düzenleme modu) hocanın kontrol aşamasıyla ilgilenmez: o aşama ekipte görünmez,
+// hocaya gönderilen video ekip için Tamamlandı sayılır. Hocalar 5 aşamayı da görür.
+const asamalar = () => (yon() ? DURUMLAR.filter((d) => d.id !== "montajlandi") : DURUMLAR);
+const gst = (r) => { const st = etkin(r); return yon() && st === "montajlandi" ? "yayinda" : st; };
 const HAT = ISLER.filter((a) => !a.ayri);
 const SV = {
   play: '<path d="M6 4l10 6-10 6z" style="fill:currentColor;stroke:none"/>',
@@ -532,9 +535,9 @@ function thumbEl(r, badge) {
   return t;
 }
 function stepsEl(r, big) {
-  const st = etkin(r), c = DI[st];
+  const st = gst(r), liste = asamalar(), c = liste.findIndex((d) => d.id === st);
   return h("div", { class: "steps" + (big ? " big" : ""), style: sv(st), "aria-label": "Aşama: " + gor(st).ad },
-    DURUMLAR.map((d, i) => h("div", { class: "st " + (i < c || st === "yayinda" ? "done" : i === c ? "cur" : "") },
+    liste.map((d, i) => h("div", { class: "st " + (i < c || st === "yayinda" ? "done" : i === c ? "cur" : "") },
       h("span", { class: "bub" }), h("span", { class: "lbl", text: big ? gor(d.id).ad : gor(d.id).kisa }))));
 }
 // düzeltme listesi (Claude planının herkese açık özeti; r.duzeltme)
@@ -586,10 +589,10 @@ function renderHome() {
 
   const dilde = S.data.cekimler.filter(sekmede);
   const all = dilde.filter(visible);
-  const say = Object.fromEntries(DURUMLAR.map((d) => [d.id, all.filter((r) => etkin(r) === d.id).length]));
+  const say = Object.fromEntries(DURUMLAR.map((d) => [d.id, all.filter((r) => gst(r) === d.id).length]));
   // özet cümlesi
   const oz = [];
-  if (say.montajlandi) oz.push(h("span", null, h("b", { text: `${say.montajlandi} video` }), y ? " hocaların kontrolünde" : " izlemenizi bekliyor"));
+  if (say.montajlandi) oz.push(h("span", null, h("b", { text: `${say.montajlandi} video` }), " izlemenizi bekliyor"));
   if (say.montajda + say.revize) oz.push(h("span", null, h("b", { text: String(say.montajda + say.revize) }), " video hazırlanıyor"));
   if (say.yayinda) oz.push(h("span", null, h("b", { text: String(say.yayinda) }), " video tamamlandı"));
   $("#hello-p").replaceChildren(...(!S.loaded ? ["Videolar yükleniyor…"] : oz.length ? oz.flatMap((x, i) => (i ? [" · ", x] : [x])) : ["Şu an gösterilecek video yok."]));
@@ -598,7 +601,8 @@ function renderHome() {
   // yol haritası: her aşama, ne demek olduğu ve sayısı; basınca yalnız o aşama
   const road = $("#road");
   road.setAttribute("aria-busy", String(!S.loaded));
-  road.replaceChildren(...DURUMLAR.map((d, i) => { const g = gor(d.id); return h("button", {
+  road.style.gridTemplateColumns = `repeat(${asamalar().length},minmax(0,1fr))`;
+  road.replaceChildren(...asamalar().map((d, i) => { const g = gor(d.id); return h("button", {
     type: "button", "aria-pressed": String(S.durumF === d.id), style: sv(d.id), title: S.durumF === d.id ? "Hepsini göster" : "Yalnız bu aşamayı göster",
     onclick: () => { S.durumF = S.durumF === d.id ? "" : d.id; renderHome(); },
   }, h("span", { class: "rn" }, h("i", { text: String(i + 1) }), h("span", { class: "full", text: g.ad }), h("span", { class: "short", text: g.kisa })),
@@ -616,19 +620,20 @@ function renderHome() {
 
   const lists = $("#lists");
   if (!S.loaded) { lists.replaceChildren(h("div", { class: "skel" }), h("div", { class: "skel", style: "margin-top:14px" })); return; }
-  const by = (id) => all.filter((r) => etkin(r) === id && (!S.durumF || S.durumF === id)).sort(bySira);
+  if (S.durumF && !asamalar().some((d) => d.id === S.durumF)) S.durumF = "";
+  const by = (id) => all.filter((r) => gst(r) === id && (!S.durumF || S.durumF === id)).sort(bySira);
   const bek = by("montajlandi"), haz = [...by("revize"), ...by("montajda")], sir = by("bekliyor"), bit = by("yayinda").sort((a, b) => sonDurumTs(b) - sonDurumTs(a));
   const out = [];
   if (bek.length) out.push(h("section", { class: "sec", style: sv("montajlandi") },
-    h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: y ? "Hocaların kontrolünde" : "Sizi bekleyen videolar" }), h("span", { class: "cnt", text: String(bek.length) }),
-      h("p", { text: y ? "İlk kurgu gönderildi; hocanın notları ya da onayı bekleniyor." : "İlk kurgu hazır. İzleyin; değişmesini istediğiniz yerde durdurup not yazın." })),
+    h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: "Sizi bekleyen videolar" }), h("span", { class: "cnt", text: String(bek.length) }),
+      h("p", { text: "İlk kurgu hazır. İzleyin; değişmesini istediğiniz yerde durdurup not yazın." })),
     h("div", { class: "wait" }, bek.map((r) => h("button", { class: "wcard", type: "button", onclick: () => openPage(r.id) }, thumbEl(r, "Yeni kurgu"),
       h("span", { class: "wbody" }, h("h3", { text: r.egitmen }), h("span", { class: "sub", text: [cekimAdi(r), yabanci(r) ? r.dil : null].filter(Boolean).join(" · ") }),
-        h("span", { class: "msg", text: y ? `Hocaya ${fmtGoreli(new Date(sonDurumTs(r)).toISOString())} gönderildi.` : "Montaj bitti. Bir göz atıp notlarınızı bırakın." }),
-        h("span", { class: "cta" }, ico(SV.eye), y ? "Aç" : "İzle ve not bırak")))))));
+        h("span", { class: "msg", text: "Montaj bitti. Bir göz atıp notlarınızı bırakın." }),
+        h("span", { class: "cta" }, ico(SV.eye), "İzle ve not bırak")))))));
   if (haz.length) out.push(h("section", { class: "sec", style: sv("montajda") },
     h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: "Şu an hazırlananlar" }), h("span", { class: "cnt", text: String(haz.length) })),
-    h("div", { class: "rows" }, haz.map((r) => { const d = durumCumlesi(r); return h("button", { class: "row", type: "button", style: sv(etkin(r)), onclick: () => openPage(r.id) },
+    h("div", { class: "rows" }, haz.map((r) => { const d = durumCumlesi(r); return h("button", { class: "row", type: "button", style: sv(gst(r)), onclick: () => openPage(r.id) },
       kimEl(r), stepsEl(r),
       h("span", { class: "now" }, h("b", null, d.canli ? h("span", { class: "pulse" }) : null, d.b), h("small", { text: d.s }), d.p != null ? h("span", { class: "bar" }, h("i", { style: `width:${Math.round(d.p * 100)}%` })) : null),
       ico(SV.right)); }))));
@@ -660,7 +665,6 @@ function renderTodo(all) {
   for (const r of all.filter((x) => etkin(x) === "revize" && asamaOf(x) === "hazir")) it.push({ s: "yayinda", ic: SV.link, b: `${r.egitmen} · düzeltmeler bitti`, t: "Yeni hali Vimeo'ya yükleyip linkini ekleyin", btn: "Link ekle", warm: true, id: r.id });
   for (const r of all.filter((x) => etkin(x) === "montajlandi")) {
     if (!vimeoParse(r.vimeo)) it.push({ s: "montajlandi", ic: SV.link, b: `${r.egitmen} · Vimeo linki eksik`, t: "Hoca videoyu izleyemiyor", btn: "Ekle", id: r.id });
-    else { const g = gunFarki(sonDurumTs(r)); if (g >= 3 && !revlerOf(r).some((x) => x.ts > sonDurumTs(r))) it.push({ s: "montajlandi", ic: SV.clock, b: `${r.egitmen} · ${g} gündür not gelmedi`, t: "İlk kurgu izlenmemiş olabilir; hocaya hatırlatabilirsiniz", btn: "Aç", id: r.id }); }
   }
   for (const r of all.filter(gecikti)) it.push({ s: "bekliyor", ic: SV.warn, b: `${r.egitmen} · teslim tarihi geçti`, t: `Planlanan: ${fmtGun(r.teslim)}`, btn: "Aç", id: r.id });
   box.hidden = !it.length;
@@ -696,7 +700,7 @@ const curR = () => S.current && S.data.cekimler.find((x) => x.id === S.current);
 const CALLOUT = {
   bekliyor: (r) => [SV.clock, "Bu çekim kurgu sırasında", r.teslim ? `Planlanan teslim ${fmtGun(r.teslim)}. Kurguya başlanınca bu sayfada adım adım görünecek.` : "Kurguya başlanınca bu sayfada adım adım görünecek."],
   montajda: (r) => { const w = isOf(r); return [SV.cog, "Kurgu yapılıyor", (w ? `Şu an: ${w.ad.toLocaleLowerCase("tr")}. ` : "") + "Video hazır olunca bu sayfada izleyebileceksiniz."]; },
-  montajlandi: () => yon() ? [SV.eye, "Hocanın kontrolünde", "İlk kurgu hocaya gönderildi. Notları gelince burada ve yapılacaklar listenizde görünür."]
+  montajlandi: () => yon() ? [SV.check, "Video hocaya gönderildi", "Hoca not bırakırsa kart kendiliğinden Düzeltiliyor'a geçer ve yapılacaklar listenizde görünür."]
     : [SV.eye, "Bu video sizin kontrolünüzde", "İzleyin; değişmesini istediğiniz yerde durdurup sağa not yazın. Bitince “Notları gönder”e basın. Değişiklik gerekmiyorsa “Onaylıyorum” deyin."],
   revize: (r) => { const say = duzSay(r), a = asamaOf(r);
     return [SV.note, a === "hazir" ? "Düzeltmeler bitti" : a === "isleniyor" ? (yon() ? "Notlar uygulanıyor" : "Notlarınız uygulanıyor") : (yon() ? "Notlar inceleniyor" : "Notlarınız inceleniyor"),
@@ -720,13 +724,13 @@ function renderPage(opts = {}) {
     $("#pg-admin").replaceChildren(adminForm(null));
     return;
   }
-  const st = etkin(r), g = gor(st);
+  const st = gst(r), g = gor(st);
   $("#pg-head").replaceChildren(...[av(r.egitmen, "lg"),
     h("div", null, h("h1", { text: r.egitmen }), h("div", { class: "sub", text: [cekimAdi(r), yabanci(r) ? r.dil : null, r.sira ? "#" + r.sira : null].filter(Boolean).join(" · ") })),
     h("span", { class: "sp" }),
     safeUrl(r.link) ? h("a", { class: "btn", href: safeUrl(r.link), target: "_blank", rel: "noopener noreferrer" }, ico(I.dl), "İndir") : null,
     h("span", { class: "tag", style: sv(st) }, g.ad)].filter(Boolean));
-  const [ic, b, s] = CALLOUT[st](r);
+  const [ic, b, s] = CALLOUT[etkin(r)](r);
   const j = $("#pg-journey"); j.hidden = false; j.setAttribute("style", sv(st));
   j.replaceChildren(stepsEl(r, true), h("div", { class: "callout" }, h("span", { class: "ic" }, ico(ic)), h("div", null, h("b", { text: b }), h("span", { text: s }))));
 
