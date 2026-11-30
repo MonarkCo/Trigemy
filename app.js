@@ -1,6 +1,7 @@
 "use strict";
-/* Trigemy · Montaj Takibi
+/* Trigemy · Video Takibi
    Veri: depodaki data.json (şifreli). Herkes okur; düzenleme modunda GitHub anahtarıyla aynı dosyaya commit atılır.
+   Ekranda aşamalar sade adlarla görünür (Sırada · Kurguda · Kontrolünüzde · Düzeltiliyor · Tamamlandı); veri kimlikleri aynı.
    Yönetici planları: ozel.json, ayrı bir anahtarla şifreli; yalnız yönetici erişim anahtarları açar. */
 
 const DURUMLAR = [
@@ -26,17 +27,17 @@ const asamaIdx = (id) => Math.max(0, ASAMALAR.findIndex((a) => a.id === id));
 // Claude pano.mjs ile günceller; 8 saattir güncellenmeyen adım bayat sayılıp gösterilmez.
 // sıra TRIGEMY kurgu akışı: hazırlık → analiz → kurgu → açı → slayt → renk → ses → kontrol → render → yükleme
 const ISLER = [
-  { id: "hazirlik", ad: "Hazırlanıyor" },
-  { id: "analiz",   ad: "Kesim kararları veriliyor" },
+  { id: "hazirlik", ad: "Ses ve görüntü eşleniyor" },
+  { id: "analiz",   ad: "Gereksiz kısımlar ayıklanıyor" },
   { id: "kurgu",    ad: "Kurgu yapılıyor" },
-  { id: "aci",      ad: "Açı geçişleri yapılıyor" },
+  { id: "aci",      ad: "Kamera açıları seçiliyor" },
   { id: "slayt",    ad: "Slaytlar yerleştiriliyor" },
   { id: "renk",     ad: "Renk ayarı yapılıyor" },
   { id: "ses",      ad: "Ses düzenleniyor" },
   { id: "kontrol",  ad: "Son kontrol yapılıyor" },
-  { id: "render",   ad: "Renderlanıyor" },
+  { id: "render",   ad: "Video dışa aktarılıyor" },
   { id: "yukleme",  ad: "Vimeo'ya yükleniyor" },
-  { id: "revize",   ad: "Revizeler işleniyor", ayri: true },   // revize turu: adım çizgisinde yer almaz
+  { id: "revize",   ad: "Notlar uygulanıyor", ayri: true },   // revize turu: adım çizgisinde yer almaz
 ];
 const IS_OMUR = 8 * 3600e3;
 function isOf(r) {
@@ -70,7 +71,7 @@ const KEY_KEY = "trigemy_pano_anahtar";
 const S = {
   data: { cekimler: [] }, sha: null, loaded: false,
   token: store.get(TOKEN_KEY), edit: false,
-  view: store.get("trigemy_view") || (matchMedia("(max-width: 680px)").matches ? "liste" : "pano"),
+  view: "home", yeni: false,
   sekme: location.hash === "#yabanci" ? "yabanci" : location.hash === "#turkce" ? "tr" : store.get("trigemy_sekme") || "tr",
   tur: "", q: "", durumF: "", current: null, tab: "revize", saveTimer: null, saving: false, dirty: false,
   dek: null, enc: false, lastDoc: null, anahtarlar: [], myKeyId: null, myKeyStr: null, revize: {},   // dek: çözülmüş veri anahtarı
@@ -235,9 +236,11 @@ async function load({ quiet = false } = {}) {
       S.enc = false;
       setData(doc);
     }
-    showMain();
+    const ilk = !S.loaded || !S.data.cekimler.length;
     S.loaded = true;
+    showMain();
     if (!quiet) banner("");
+    if (ilk) rotaOku();
     render();
     loadRevize().then(() => { autoRevize(); render(); });
     loadOzel().then(render);
@@ -363,7 +366,7 @@ async function loadOzel() {
     if (!u) return;   // bu anahtar yönetici değil
     S.ydek = u.dek; S.ozelKeys = doc.anahtarlar || [];
     S.ozel = Object.assign({ planlar: {} }, await decryptDoc(doc, S.ydek));
-    if (dlg.open) refreshItem();
+    refreshPage();
   } catch (e) { console.error(e); }
 }
 // ozel.json yoksa: pano sahibi düzenleme moduna ilk girdiğinde kurulur, yalnız onun anahtarı açar
@@ -412,8 +415,8 @@ async function saveOzel(retry = true) {
 function planMutate(id, fn) {
   const p = planOf(id); if (!p) return;
   fn(p); p.guncelleme = new Date().toISOString();
-  refreshItem();
-  saveOzel().then(() => refreshItem());
+  refreshPage();
+  saveOzel().then(() => refreshPage());
 }
 
 /* ---------- revize durumu ----------
@@ -426,11 +429,14 @@ const sonDurumTs = (r) => Date.parse(r.gecmis.length ? r.gecmis[r.gecmis.length 
 // bu revize turunun başlangıcı: kartın en son Revizede dışı bir aşamaya geçtiği an
 const turBasi = (r) => { for (let i = r.gecmis.length - 1; i >= 0; i--) if (r.gecmis[i].durum !== "revize") return Date.parse(r.gecmis[i].tarih) || 0; return 0; };
 const sonRevTs = (r) => revlerOf(r).reduce((m, x) => Math.max(m, x.ts), 0);
+// hoca "değişiklik gerekmiyor, onaylıyorum" dediyse: <çekim>/onay/ kaydı
+const sonOnayTs = (r) => revOf(r.id).notlar.filter((n) => n.tur === "onay").reduce((m, x) => Math.max(m, x.ts), 0);
 // otomatik taşıma bu özellik açıldıktan sonra gelen revizeler için: daha eski revizeler zaten elle işlendi
 const OTO_BASLANGIC = Date.parse("2026-11-25T00:00:00+03:00");
 function etkin(r) {
-  const son = sonRevTs(r);
-  if (BITEN.has(r.durum) && son > OTO_BASLANGIC && son > sonDurumTs(r)) return "revize";
+  const son = sonRevTs(r), ds = sonDurumTs(r), on = sonOnayTs(r);
+  if (BITEN.has(r.durum) && son > OTO_BASLANGIC && son > ds && son > on) return "revize";
+  if (r.durum === "montajlandi" && on > ds) return "yayinda";
   return r.durum;
 }
 function asamaOf(r) {
@@ -447,14 +453,52 @@ function autoRevize() {
   const now = new Date().toISOString();
   const kayan = S.data.cekimler.filter((r) => etkin(r) === "revize" && r.durum !== "revize");
   const tazele = S.data.cekimler.filter((r) => r.durum === "revize" && r.rev && asamaOf(r) !== r.rev.asama);
-  if (!kayan.length && !tazele.length) return;
+  const onaylanan = S.data.cekimler.filter((r) => r.durum === "montajlandi" && etkin(r) === "yayinda");
+  if (!kayan.length && !tazele.length && !onaylanan.length) return;
   mutate(() => {
     for (const r of kayan) { r.durum = "revize"; r.guncelleme = now; r.gecmis.push({ durum: "revize", tarih: now, oto: true }); r.rev = { asama: "geldi", tarih: now }; }
     for (const r of tazele) r.rev = { asama: "geldi", tarih: now };
+    for (const r of onaylanan) { r.durum = "yayinda"; r.guncelleme = now; r.gecmis.push({ durum: "yayinda", tarih: now, oto: "onay" }); delete r.is; }
   }, "Revize gelen kartlar Revizede'ye geçti");
 }
 
-/* ---------- görünüm ---------- */
+/* ---------- görünüm ----------
+   Ana sayfa "ne yapmam gerekiyor?" sırasıyla: sizi bekleyen videolar (montajlandı: hoca izleyip not bırakır),
+   şu an hazırlananlar (kurguda + düzeltiliyor), sırada olanlar, tamamlananlar. Her yerde aynı 5 adımlık çizgi.
+   Bir videoya basınca tam sayfa açılır: solda video, sağda notlar. */
+const yon = () => isAdmin() || S.edit;
+// ekranda görünen aşama adları (veri kimlikleri değişmez: bekliyor / montajda / montajlandi / revize / yayinda)
+function gor(id) {
+  const y = yon();
+  return ({
+    bekliyor:    { ad: "Sırada",       kisa: "Sırada",    renk: "sirada",   acik: "Çekim bize ulaştı, kurgu sırası bekliyor." },
+    montajda:    { ad: "Kurguda",      kisa: "Kurguda",   renk: "kurgu",    acik: "Ses, kesimler, açılar, slaytlar ve renk hazırlanıyor." },
+    montajlandi: { ad: y ? "Hoca kontrolünde" : "Kontrolünüzde", kisa: "Kontrolde", renk: "izleme", acik: y ? "İlk kurgu gönderildi, hocanın notları bekleniyor." : "İlk kurgu hazır. İzleyip notlarınızı bırakın." },
+    revize:      { ad: "Düzeltiliyor", kisa: "Düzeltme",  renk: "duzeltme", acik: "Notlar tek tek uygulanıyor." },
+    yayinda:     { ad: "Tamamlandı",   kisa: "Bitti",     renk: "bitti",    acik: "Videonun son hali hazır." },
+  })[id] || { ad: id, kisa: id, renk: "sirada", acik: "" };
+}
+const sv = (id) => { const g = gor(id); return `--s:var(--c-${g.renk});--s-soft:var(--c-${g.renk}-s)`; };
+const DI = Object.fromEntries(DURUMLAR.map((d, i) => [d.id, i]));
+const HAT = ISLER.filter((a) => !a.ayri);
+const SV = {
+  play: '<path d="M6 4l10 6-10 6z" style="fill:currentColor;stroke:none"/>',
+  right: '<path d="m8 5 5 5-5 5"/>',
+  eye: '<path d="M2 10s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6z"/><circle cx="10" cy="10" r="2.5"/>',
+  note: '<path d="M4 4h12v9l-4 4H4z"/><path d="M12 17v-4h4"/>',
+  clock: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/>',
+  file: '<path d="M5 2.5h7l4 4V17a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 5 17z"/><path d="M12 2.5v4h4M8 11h5M8 14h5"/>',
+  check: '<path d="m4 10 4 4 8-8"/>',
+  bell: '<path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 2h-13z"/><path d="M8.5 18h3"/>',
+  cog: '<circle cx="10" cy="10" r="2.5"/><path d="M10 2v2.5M10 15.5V18M2 10h2.5M15.5 10H18M4.3 4.3l1.8 1.8M13.9 13.9l1.8 1.8M4.3 15.7l1.8-1.8M13.9 6.1l1.8-1.8"/>',
+  warn: '<path d="M10 3 2 17h16z"/><path d="M10 8v4M10 14.5v.5"/>',
+  link: '<path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5L10 5"/><path d="M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1"/>',
+};
+function toast(m, err) { const t = $("#toast"); t.textContent = m; t.classList.toggle("err", !!err); t.classList.add("on"); clearTimeout(toast.k); toast.k = setTimeout(() => t.classList.remove("on"), 3600); }
+const gunFarki = (ts) => Math.floor((Date.now() - ts) / 86400000);
+const bugun0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const gecikti = (r) => !!r.teslim && (r.durum === "bekliyor" || r.durum === "montajda") && new Date(r.teslim + "T23:59") < new Date();
+
 function banner(text, color) {
   const b = $("#banner");
   b.textContent = text || ""; b.hidden = !text;
@@ -462,247 +506,476 @@ function banner(text, color) {
 }
 function syncChip(text, color) {
   const s = $("#sync");
-  if (!S.edit) { s.hidden = true; renderLive(); return; }
+  if (!S.edit || !text) { s.hidden = true; return; }
   s.hidden = false; s.textContent = text; s.style.setProperty("--c", color);
-  $("#live").hidden = true;
-}
-function renderLive() {
-  const upd = S.data.guncelleme;
-  $("#live").hidden = S.edit || !upd || !S.loaded;
-  $("#live-t").textContent = upd ? "Güncellendi · " + fmtGoreli(upd) : "";
 }
 function visible(r) {
   if (S.tur && r.tur !== S.tur) return false;
-  if (S.q && !trLower(r.egitmen).includes(S.q) && !trLower(r.ad).includes(S.q)) return false;
+  if (S.q && !trLower(r.egitmen).includes(S.q) && !trLower(r.ad).includes(S.q) && !trLower(cekimAdi(r)).includes(S.q)) return false;
   return true;
 }
 const bySira = (a, b) => (a.sira ?? 1e9) - (b.sira ?? 1e9) || (a.egitmen || "").localeCompare(b.egitmen || "", "tr");
 
-function render() {
-  const yab = S.data.cekimler.filter(yabanci).length;
-  $("#tab-tr-n").textContent = String(S.data.cekimler.length - yab);
-  $("#tab-yab-n").textContent = String(yab);
-  for (const b of document.querySelectorAll("[data-sekme]")) b.setAttribute("aria-selected", String(b.dataset.sekme === S.sekme));
-  const all = S.data.cekimler.filter(sekmede);
-  const n = all.length;
-  const sayi = Object.fromEntries(DURUMLAR.map((d) => [d.id, all.filter((r) => etkin(r) === d.id).length]));
-  const biten = sayi.montajlandi + sayi.yayinda;
-  const pct = n ? Math.round((biten / n) * 100) : 0;
-
-  // başlık ve genel durum
-  const egitmen = new Set(all.map((r) => trLower(r.egitmen))).size;
-  $("#head-sub").textContent = !S.loaded ? "Veriler yükleniyor…" : `${S.sekme === "yabanci" ? "Yabancı dil eğitmenleri" : "Türkçe eğitmenler"} · ${n} çekim · ${egitmen} eğitmen`;
-  countTo($("#pct"), pct);
-  $("#done-line").textContent = !S.loaded ? "" : n ? `tamamlandı · ${n} çekimden ${biten} tanesi bitti` : S.sekme === "yabanci" ? "Henüz yabancı dil çekimi eklenmedi" : "Henüz çekim eklenmedi";
-  const track = $("#track"), sig = DURUMLAR.map((d) => sayi[d.id]).join(",");
-  if (track.dataset.sig !== sig) {
-    track.dataset.sig = sig;
-    track.replaceChildren(...DURUMLAR.filter((d) => sayi[d.id]).map((d, i) => h("i", { title: `${d.ad}: ${sayi[d.id]}`, style: `--c:${cssVar(d.renk)};--n:${sayi[d.id]};--d:${i * 90}ms` })));
+// video küçük resmi: Vimeo'dan gelirse gerçek kare, yoksa adından renkli bir çizim
+function thumbEl(r, badge) {
+  const v = vimeoParse(r.vimeo);
+  const dur = h("span", { class: "dur mono" });
+  const t = h("span", { class: "thumb", style: `--g:${THUMB[hashOf(r.egitmen) % THUMB.length]}` },
+    h("span", { class: "tv" }), h("span", { class: "who" }), h("span", { class: "play" }, ico(SV.play)), dur,
+    badge ? h("span", { class: "badge", text: badge }) : null);
+  if (v) vimeoInfo(v).then((d) => {
+    const u = thumbUrl(d); if (u) { t.style.backgroundImage = `url("${u}")`; t.classList.add("img"); }
+    if (d && d.duration) dur.textContent = fmtSure(d.duration);
+  });
+  return t;
+}
+function stepsEl(r, big) {
+  const st = etkin(r), c = DI[st];
+  return h("div", { class: "steps" + (big ? " big" : ""), style: sv(st), "aria-label": "Aşama: " + gor(st).ad },
+    DURUMLAR.map((d, i) => h("div", { class: "st " + (i < c || st === "yayinda" ? "done" : i === c ? "cur" : "") },
+      h("span", { class: "bub" }), h("span", { class: "lbl", text: big ? gor(d.id).ad : gor(d.id).kisa }))));
+}
+// düzeltme listesi (Claude planının herkese açık özeti; r.duzeltme)
+function duzListe(r) { const d = r.duzeltme; return d && Array.isArray(d.maddeler) && d.maddeler.length ? d : null; }
+function duzSay(r) {
+  const d = duzListe(r);
+  if (d) return { n: d.maddeler.length, tamam: d.maddeler.filter((m) => m.durum === "yapildi" || m.durum === "yapilamadi").length };
+  if (r.rev && r.rev.n) return { n: r.rev.n, tamam: r.rev.bitti || 0 };
+  return null;
+}
+// satırdaki "şu an" cümlesi
+function durumCumlesi(r) {
+  const st = etkin(r), w = isOf(r);
+  if (st === "montajda") {
+    const i = w ? HAT.findIndex((a) => a.id === w.adim) : -1;
+    return { b: w ? "Şu an: " + w.ad : "Kurgu yapılıyor", canli: !!w,
+      s: [i >= 0 ? `${i + 1}. adım / ${HAT.length}` : null, r.teslim ? (gecikti(r) ? "Teslim tarihi geçti" : "Tahmini teslim " + fmtKisa(r.teslim)) : null].filter(Boolean).join(" · ") || "Kurgu sürüyor",
+      p: i >= 0 ? (w.yuzde != null ? (i + w.yuzde / 100) / HAT.length : (i + 0.5) / HAT.length) : null };
   }
-  $("#legend").replaceChildren(...DURUMLAR.map((d) => h("button", {
-    type: "button", style: `--c:${cssVar(d.renk)}`, "aria-pressed": String(S.durumF === d.id), title: S.durumF === d.id ? "Süzmeyi kaldır" : "Yalnız bu aşamayı göster",
-    onclick: () => { S.durumF = S.durumF === d.id ? "" : d.id; render(); },
-  }, h("i"), d.ad, h("b", { text: String(sayi[d.id]) }))));
-  renderStats(all);
-  renderNow(all);
-  renderAlerts(all);
+  if (st === "revize") {
+    const a = asamaOf(r), say = duzSay(r);
+    const b = w && w.adim !== "revize" ? "Şu an: " + w.ad : a === "geldi" ? "Notlar ekibe ulaştı" : (a === "analiz" || a === "onay") ? "Notlar inceleniyor" : a === "hazir" ? "Düzeltmeler bitti" : "Notlar uygulanıyor";
+    return { b, canli: a === "isleniyor" || !!w, s: say ? `${say.n} maddenin ${say.tamam} tanesi tamam` : (yeniRevler(r).length ? `${yeniRevler(r).length} not geldi` : "Notlar okunuyor"),
+      p: say && (a === "isleniyor" || a === "hazir") ? say.tamam / Math.max(1, say.n) : null };
+  }
+  if (st === "montajlandi") return { b: "İzlenmeyi bekliyor", s: "İlk kurgu " + fmtGoreli(new Date(sonDurumTs(r)).toISOString()) + " hazırlandı" };
+  if (st === "bekliyor") return { b: "Kurgu sırasında", s: r.teslim ? "Planlanan teslim " + fmtKisa(r.teslim) : "Teslim tarihi henüz yok" };
+  return { b: "Tamamlandı", s: fmtGoreli(new Date(sonDurumTs(r)).toISOString()) };
+}
+const kimEl = (r) => h("span", { class: "who-c" }, av(r.egitmen), h("span", null, h("b", { text: r.egitmen || "İsimsiz" }), h("small", { text: [cekimAdi(r), yabanci(r) ? r.dil : null].filter(Boolean).join(" · ") })));
 
-  $("#foot-upd").textContent = S.data.guncelleme ? "Son güncelleme: " + fmtGun(S.data.guncelleme) : "";
-  renderLive();
-
-  // görünümler
-  $("#view-pano").hidden = S.view !== "pano";
-  $("#view-liste").hidden = S.view !== "liste";
-  for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === S.view));
+function render() {
+  if (S.view === "page") { renderPage(); return; }
+  renderHome();
+}
+function renderHome() {
+  $("#home").hidden = false; $("#page").hidden = true;
+  const y = yon();
+  const me = benimAdim();
+  const ilk = me && me !== "İsimsiz" ? me.split(/\s+/)[0] : "";
+  $("#hello-t").textContent = ilk ? `Merhaba ${ilk}` : "Merhaba";
   $("#btn-add").hidden = !S.edit;
   $("#btn-keys").hidden = !(S.edit && S.enc);
   $("#btn-forget").hidden = !S.enc;
+  $("#btn-mode").hidden = !(y || S.token);
   $("#btn-mode").textContent = S.edit ? "Düzenlemeyi kapat" : "Düzenle";
+  $("#btn-edit-foot").hidden = y || !!S.token || !S.loaded;
+  $("#foot-upd").textContent = S.data.guncelleme ? "Son güncelleme: " + fmtGoreli(S.data.guncelleme) : "";
 
-  const rows = all.filter(visible).filter((r) => !S.durumF || etkin(r) === S.durumF).sort(bySira);
-  if (S.view === "pano") renderBoard(rows); else renderTable(rows);
-}
-function countTo(el, v) {
-  const from = +el.dataset.v || 0;
-  el.dataset.v = String(v);
-  if (from === v) { el.textContent = String(v); return; }
-  const t0 = performance.now();
-  const step = (t) => { const k = Math.min(1, (t - t0) / 700); el.textContent = String(Math.round(from + (v - from) * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); };
-  requestAnimationFrame(step);
-  setTimeout(() => { if (el.dataset.v === String(v)) el.textContent = String(v); }, 800);   // arka plandaki sekmede rAF durursa
-}
-function renderStats(all) {
-  const stat = (c, icon, label, val, right) => h("div", { class: "stat", style: `--c:${cssVar(c)}` },
-    h("span", { class: "ic" }, ico(icon)), h("div", null, h("p", { text: label }), h("b", { text: val, title: val })), right != null ? h("span", { class: "r", text: String(right) }) : null);
-  // açık revize
-  const acik = all.filter((r) => etkin(r) === "revize");
-  const madde = acik.reduce((s, r) => s + yeniRevler(r).length, 0);
-  // sıradaki teslim: bitmemiş çekimlerin en yakın teslim tarihi
-  const gun0 = new Date(); gun0.setHours(0, 0, 0, 0);
-  const teslim = all.filter((r) => r.teslim && (r.durum === "bekliyor" || r.durum === "montajda")).sort((a, b) => a.teslim.localeCompare(b.teslim))[0];
-  const kalan = teslim ? Math.round((new Date(teslim.teslim + "T00:00") - gun0) / 86400000) : null;
-  // bu hafta tamamlanan
-  const hafta = Date.now() - 7 * 86400000;
-  const bitenler = all.filter((r) => r.gecmis.some((g) => BITEN.has(g.durum) && Date.parse(g.tarih) > hafta));
-  $("#stats").replaceChildren(
-    stat("--st-revize", I.rev, "Açık revize", acik.length ? `${acik.length} çekimde${madde ? ` · ${madde} istek` : ""}` : "Bekleyen revize yok", acik.length),
-    stat(kalan != null && kalan < 0 ? "--danger" : "--st-montajda", I.cal, kalan != null && kalan < 0 ? "Teslim tarihi geçti" : "Sıradaki teslim",
-      teslim ? `${teslim.egitmen} · ${fmtKisa(teslim.teslim)}` : "Planlı teslim yok", kalan == null ? null : kalan === 0 ? "bugün" : Math.abs(kalan) + "g"),
-    stat("--st-montajlandi", I.chk, "Son 7 günde biten", bitenler.length ? bitenler.map((r) => r.egitmen).join(", ") : "Bu hafta biten yok", bitenler.length),
-  );
-}
-// herkese: şu an üzerinde çalışılan videolar
-function renderNow(all) {
-  const box = $("#now");
-  const list = all.map((r) => ({ r, w: isOf(r) })).filter((x) => x.w).sort((a, b) => b.w.ts - a.w.ts);
-  box.replaceChildren(...list.map(({ r, w }) => {
-    const hat = ISLER.filter((a) => !a.ayri), ai = hat.findIndex((a) => a.id === w.adim);
-    return h("button", { class: "now-row", type: "button", onclick: () => openItem(r.id) },
-      h("span", { class: "now-dot" }),
-      av(r.egitmen, "md"),
-      h("div", { class: "txt" }, h("b", { text: isMetni(w) }), h("p", { text: `${r.egitmen} · ${cekimAdi(r)}` })),
-      h("span", { class: "sp" }),
-      ai >= 0 ? h("div", { class: "now-steps", "aria-hidden": "true" }, hat.map((s, i) => h("i", { class: i < ai ? "on" : i === ai ? "now" : "", title: s.ad }))) : null,
-      h("small", { class: "when", text: fmtGoreli(w.tarih) }),
-      w.yuzde != null ? h("span", { class: "now-bar", style: `--p:${w.yuzde}%` }) : null);
-  }));
-  box.hidden = !list.length;
-}
-// pano sahibine: revize gelen, henüz işlenmeye başlamamış çekimler
-function renderAlerts(all) {
-  const box = $("#alerts");
-  if (!isAdmin() && !S.edit) { box.replaceChildren(); return; }
-  const list = all.filter(sicak).sort((a, b) => sonRevTs(b) - sonRevTs(a)).slice(0, 4);
-  box.replaceChildren(...list.map((r) => {
-    const yeni = yeniRevler(r), son = yeni.slice().sort((a, b) => b.ts - a.ts)[0];
-    const a = asamaOf(r), ai = asamaIdx(a), plan = planOf(r.id);
-    const avEl = av(r.egitmen, "md"), baslik = h("b", { text: `${r.egitmen} · ${yeni.length || revlerOf(r).length} yeni revize` });
-    const alt = h("p", { text: (r.durum === "revize" ? "Kart Revizede'ye geçti" : "Kart kendiliğinden Revizede'ye geçti") + (son ? " · " + anOf(son.ts) : "") });
-    if (son && !son.eski) notOku(son.path).then((k) => {
-      if (!k || !k.yazan || !avEl.isConnected) return;
-      avEl.replaceWith(av(k.yazan, "md"));
-      baslik.textContent = `${k.yazan}, ${r.egitmen} videosuna ${yeni.length} revize gönderdi`;
-    }).catch(() => {});
-    return h("div", { class: "alert" }, avEl,
-      h("div", { class: "txt" }, baslik, alt), h("span", { class: "sp" }),
-      h("div", { class: "steps-mini", "aria-label": "Revize aşaması" }, ASAMALAR.flatMap((s, i) => [
-        i ? h("em") : null, h("span", { class: i < ai ? "ok" : i === ai ? "now" : "" }, h("i"), s.id === "onay" ? "Onayın" : s.ad)]).filter(Boolean)),
-      h("button", { class: "btn " + (plan && a === "onay" ? "warm" : ""), type: "button", text: plan && a === "onay" ? "Planı gör" : "Aç", onclick: () => openItem(r.id, { tab: "revize" }) }));
-  }));
+  const dilde = S.data.cekimler.filter(sekmede);
+  const all = dilde.filter(visible);
+  const say = Object.fromEntries(DURUMLAR.map((d) => [d.id, all.filter((r) => etkin(r) === d.id).length]));
+  // özet cümlesi
+  const oz = [];
+  if (say.montajlandi) oz.push(h("span", null, h("b", { text: `${say.montajlandi} video` }), y ? " hocaların kontrolünde" : " izlemenizi bekliyor"));
+  if (say.montajda + say.revize) oz.push(h("span", null, h("b", { text: String(say.montajda + say.revize) }), " video hazırlanıyor"));
+  if (say.yayinda) oz.push(h("span", null, h("b", { text: String(say.yayinda) }), " video tamamlandı"));
+  $("#hello-p").replaceChildren(...(!S.loaded ? ["Videolar yükleniyor…"] : oz.length ? oz.flatMap((x, i) => (i ? [" · ", x] : [x])) : ["Şu an gösterilecek video yok."]));
+
+  renderTodo(dilde);
+  // yol haritası: her aşama, ne demek olduğu ve sayısı; basınca yalnız o aşama
+  const road = $("#road");
+  road.setAttribute("aria-busy", String(!S.loaded));
+  road.replaceChildren(...DURUMLAR.map((d, i) => { const g = gor(d.id); return h("button", {
+    type: "button", "aria-pressed": String(S.durumF === d.id), style: sv(d.id), title: S.durumF === d.id ? "Hepsini göster" : "Yalnız bu aşamayı göster",
+    onclick: () => { S.durumF = S.durumF === d.id ? "" : d.id; renderHome(); },
+  }, h("span", { class: "rn" }, h("i", { text: String(i + 1) }), h("span", { class: "full", text: g.ad }), h("span", { class: "short", text: g.kisa })),
+    h("span", { class: "rc mono", text: S.loaded ? String(say[d.id]) : "–" }), h("span", { class: "rd", text: g.acik })); }));
+  // süzgeçler
+  const yabN = S.data.cekimler.filter(yabanci).length;
+  $("#dil-chips").replaceChildren(...[["tr", "Türkçe eğitmenler", S.data.cekimler.length - yabN], ["yabanci", "Yabancı dil eğitmenleri", yabN]].map(([k, ad, n]) =>
+    h("button", { class: "chip", type: "button", "aria-pressed": String(S.sekme === k), onclick: () => {
+      S.sekme = k; store.set("trigemy_sekme", k);
+      try { history.replaceState(history.state, "", k === "yabanci" ? "#yabanci" : location.pathname + location.search); } catch {}
+      renderHome();
+    } }, ad, h("b", { text: String(n) }))));
+  $("#tur-chips").replaceChildren(...["", "Teorik", "Klinik", "Ofis"].map((t) =>
+    h("button", { class: "chip", type: "button", "aria-pressed": String(S.tur === t), onclick: () => { S.tur = t; renderHome(); } }, t || "Tüm çekimler")));
+
+  const lists = $("#lists");
+  if (!S.loaded) { lists.replaceChildren(h("div", { class: "skel" }), h("div", { class: "skel", style: "margin-top:14px" })); return; }
+  const by = (id) => all.filter((r) => etkin(r) === id && (!S.durumF || S.durumF === id)).sort(bySira);
+  const bek = by("montajlandi"), haz = [...by("revize"), ...by("montajda")], sir = by("bekliyor"), bit = by("yayinda").sort((a, b) => sonDurumTs(b) - sonDurumTs(a));
+  const out = [];
+  if (bek.length) out.push(h("section", { class: "sec", style: sv("montajlandi") },
+    h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: y ? "Hocaların kontrolünde" : "Sizi bekleyen videolar" }), h("span", { class: "cnt", text: String(bek.length) }),
+      h("p", { text: y ? "İlk kurgu gönderildi; hocanın notları ya da onayı bekleniyor." : "İlk kurgu hazır. İzleyin; değişmesini istediğiniz yerde durdurup not yazın." })),
+    h("div", { class: "wait" }, bek.map((r) => h("button", { class: "wcard", type: "button", onclick: () => openPage(r.id) }, thumbEl(r, "Yeni kurgu"),
+      h("span", { class: "wbody" }, h("h3", { text: r.egitmen }), h("span", { class: "sub", text: [cekimAdi(r), yabanci(r) ? r.dil : null].filter(Boolean).join(" · ") }),
+        h("span", { class: "msg", text: y ? `Hocaya ${fmtGoreli(new Date(sonDurumTs(r)).toISOString())} gönderildi.` : "Montaj bitti. Bir göz atıp notlarınızı bırakın." }),
+        h("span", { class: "cta" }, ico(SV.eye), y ? "Aç" : "İzle ve not bırak")))))));
+  if (haz.length) out.push(h("section", { class: "sec", style: sv("montajda") },
+    h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: "Şu an hazırlananlar" }), h("span", { class: "cnt", text: String(haz.length) })),
+    h("div", { class: "rows" }, haz.map((r) => { const d = durumCumlesi(r); return h("button", { class: "row", type: "button", style: sv(etkin(r)), onclick: () => openPage(r.id) },
+      kimEl(r), stepsEl(r),
+      h("span", { class: "now" }, h("b", null, d.canli ? h("span", { class: "pulse" }) : null, d.b), h("small", { text: d.s }), d.p != null ? h("span", { class: "bar" }, h("i", { style: `width:${Math.round(d.p * 100)}%` })) : null),
+      ico(SV.right)); }))));
+  if (sir.length) out.push(h("section", { class: "sec", style: sv("bekliyor") },
+    h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: "Sırada bekleyenler" }), h("span", { class: "cnt", text: String(sir.length) }), h("p", { text: "Çekimi bize ulaştı, kurguya sırayla alınacak." })),
+    h("div", { class: "queue" }, sir.map((r) => h("button", { class: "qitem", type: "button", onclick: () => openPage(r.id) }, kimEl(r),
+      h("em", { class: gecikti(r) ? "late" : "", text: r.teslim ? (gecikti(r) ? "Gecikti · " : "") + fmtKisa(r.teslim) : "Tarih yok" }))))));
+  if (bit.length) out.push(h("section", { class: "sec", style: sv("yayinda") },
+    h("div", { class: "sec-h" }, h("span", { class: "dot" }), h("h2", { text: "Tamamlananlar" }), h("span", { class: "cnt", text: String(bit.length) })),
+    h("div", { class: "done-grid" }, bit.map((r) => h("button", { class: "dcard", type: "button", onclick: () => openPage(r.id) }, thumbEl(r),
+      h("span", null, h("b", { text: r.egitmen }), h("small", { text: `${cekimAdi(r)} · ${fmtGoreli(new Date(sonDurumTs(r)).toISOString())}` })))))));
+  if (!out.length) out.push(h("div", { class: "empty", text: S.q || S.tur || S.durumF ? "Bu süzgeçle eşleşen video yok." : S.sekme === "yabanci" ? "Henüz yabancı dil çekimi eklenmedi." : "Henüz çekim eklenmedi." }));
+  lists.replaceChildren(...out);
 }
 
-function renderBoard(rows) {
-  const board = $("#view-pano");
-  const cols = S.durumF ? DURUMLAR.filter((d) => d.id === S.durumF) : DURUMLAR;
-  board.classList.toggle("tek", !!S.durumF);
-  let k = 0;
-  board.replaceChildren(...cols.map((d) => {
-    const items = rows.filter((r) => etkin(r) === d.id);
-    const col = h("section", { class: "col", style: `--c:${cssVar(d.renk)}`, "aria-label": d.ad },
-      h("div", { class: "col-h" }, h("i"), h("h3", { text: d.ad }), h("span", { class: "n", text: String(items.length) })),
-      h("div", { class: "cards" }, !S.loaded ? [h("div", { class: "skel" }), h("div", { class: "skel" })] :
-        items.length ? items.map((r) => card(r, k++)) : h("div", { class: "empty", text: S.edit ? "Kartı buraya sürükle" : "Bu aşamada çekim yok" })),
-    );
-    if (S.edit) {
-      col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("over"); });
-      col.addEventListener("dragleave", (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove("over"); });
-      col.addEventListener("drop", (e) => { e.preventDefault(); col.classList.remove("over"); setDurum(e.dataTransfer.getData("text/plain"), d.id); });
-    }
-    return col;
-  }));
-}
-
-function card(r, i) {
-  const st = etkin(r), v = vimeoParse(r.vimeo);
-  const revN = revlerOf(r).length, yorN = yorumlarOf(r).length;
-  const acik = r.durum === "bekliyor" || r.durum === "montajda";
-  const gec = r.teslim && acik && new Date(r.teslim + "T23:59") < new Date();
-  const w = isOf(r);
-  const c = h("article", { class: "card" + (isAdmin() && sicak(r) ? " hot" : "") + (w ? " working" : "") + (S.current === r.id && dlg.open ? " sel" : ""), tabindex: "0", draggable: S.edit ? "true" : null,
-    "data-id": r.id, style: `--d:${Math.min(i, 14) * 30}ms`, "aria-label": `${r.egitmen}, ${cekimAdi(r)}, ${durumOf(st).ad}` },
-    v ? vimeoThumb(r, v) : S.edit && VIDEOLU.has(st) ? vimeoPaste(r) : null,
-    h("div", { class: "who" }, av(r.egitmen), h("div", null, h("b", { text: r.egitmen || "İsimsiz" }), h("small", { text: cekimAdi(r) })), r.sira ? h("span", { class: "no", text: "#" + r.sira }) : null),
-    st === "revize" ? flowEl(r) : w ? nowLine(w) : null,
-    r.not && S.edit ? h("div", { class: "card-note", text: r.not }) : null,
-    h("div", { class: "meta" },
-      yabanci(r) ? h("span", { class: "tag lang", text: r.dil }) : null,
-      r.teslim && acik ? h("span", { class: "tag " + (gec ? "late" : "due") }, h("span", { class: "d" }), (gec ? "Gecikti · " : "Teslim ") + fmtKisa(r.teslim)) : null,
-      revN && st !== "revize" ? h("span", { class: "tag rev", title: "Revize isteği" }, ico(I.rev, 12), String(revN)) : null,
-      yorN ? h("span", { class: "tag", title: "Yorum" }, ico(I.yor, 12), String(yorN)) : null,
-      h("span", { class: "when", text: fmtGoreli(r.guncelleme) })),
-  );
-  c.addEventListener("click", () => openItem(r.id));
-  c.addEventListener("keydown", (e) => { if (e.target === c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openItem(r.id); } });
-  if (S.edit) {
-    c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; c.classList.add("dragging"); });
-    c.addEventListener("dragend", () => c.classList.remove("dragging"));
+// yönetici: yapılması gerekenler
+function renderTodo(all) {
+  const box = $("#todo");
+  if (!yon() || !S.loaded) { box.hidden = true; return; }
+  const it = [];
+  for (const r of all.filter(sicak).sort((a, b) => sonRevTs(b) - sonRevTs(a))) {
+    const a = asamaOf(r), plan = planOf(r.id), n = yeniRevler(r).length;
+    it.push(plan && a === "onay"
+      ? { s: "revize", ic: SV.note, b: `${r.egitmen} · düzeltme planı hazır`, t: `${(plan.maddeler || []).length} madde · onayınızı bekliyor`, btn: "Planı gör", warm: true, id: r.id }
+      : { s: "revize", ic: SV.note, b: `${r.egitmen} · ${n || revlerOf(r).length} yeni not geldi`, t: a === "analiz" ? "Claude notları okuyor" : "Claude okuyup plan çıkaracak", btn: "Aç", id: r.id });
   }
-  return c;
-}
-function flowEl(r) {
-  const a = asamaOf(r), ai = asamaIdx(a), as = ASAMALAR[ai];
-  const n = yeniRevler(r).length, plan = isAdmin() ? planOf(r.id) : null;
-  let sag = n ? `${n} istek` : "";
-  if (plan && plan.maddeler && plan.maddeler.length) sag = `${plan.maddeler.length} madde`;
-  if (a === "isleniyor" && r.rev && r.rev.n) sag = `${r.rev.bitti || 0} / ${r.rev.n}`;
-  // işlenirken canlı adım (Renderlanıyor, Vimeo'ya yükleniyor…) aşama adının yerine geçer
-  const w = (a === "isleniyor" || a === "hazir") ? isOf(r) : null;
-  return h("div", { class: "flow" + (w ? " canli" : "") },
-    h("div", { class: "row" }, ASAMALAR.map((s, i) => h("i", { class: i < ai ? "on" : i === ai ? (a === "hazir" && !w ? "on" : "now") : "" }))),
-    h("p", null, w ? h("em", null, h("i"), isMetni(w)) : (isAdmin() && as.yon) || as.kart, h("span", { text: sag })));
-}
-function nowLine(w) {
-  return h("div", { class: "now-line" + (w.yuzde != null ? " pct" : ""), style: w.yuzde != null ? `--p:${w.yuzde}%` : null },
-    h("i"), h("span", { text: isMetni(w) }), h("small", { text: fmtGoreli(w.tarih) }));
+  for (const r of all.filter((x) => x.durum === "montajlandi" && etkin(x) === "yayinda")) it.push({ s: "yayinda", ic: SV.check, b: `${r.egitmen} videoyu onayladı`, t: "Değişiklik istemedi; Tamamlandı'ya geçti", btn: "Aç", id: r.id });
+  for (const r of all.filter((x) => etkin(x) === "montajlandi")) {
+    if (!vimeoParse(r.vimeo)) it.push({ s: "montajlandi", ic: SV.link, b: `${r.egitmen} · Vimeo linki eksik`, t: "Hoca videoyu izleyemiyor", btn: "Ekle", id: r.id });
+    else { const g = gunFarki(sonDurumTs(r)); if (g >= 3 && !revlerOf(r).some((x) => x.ts > sonDurumTs(r))) it.push({ s: "montajlandi", ic: SV.clock, b: `${r.egitmen} · ${g} gündür not gelmedi`, t: "İlk kurgu izlenmemiş olabilir; hocaya hatırlatabilirsiniz", btn: "Aç", id: r.id }); }
+  }
+  for (const r of all.filter(gecikti)) it.push({ s: "bekliyor", ic: SV.warn, b: `${r.egitmen} · teslim tarihi geçti`, t: `Planlanan: ${fmtGun(r.teslim)}`, btn: "Aç", id: r.id });
+  box.hidden = !it.length;
+  box.replaceChildren(h("div", { class: "todo-h" }, ico(SV.bell), "Sizin yapmanız gerekenler", h("span", { class: "n", text: String(it.length) })),
+    ...it.slice(0, 8).map((x) => h("div", { class: "titem", style: sv(x.s) }, h("span", { class: "ic" }, ico(x.ic)),
+      h("p", null, h("b", { text: x.b }), h("span", { text: x.t })),
+      h("button", { class: "btn" + (x.warm ? " warm" : ""), type: "button", text: x.btn, onclick: () => openPage(x.id, x.btn === "Ekle" ? { focus: "#f-vimeo" } : {}) }))));
 }
 
-function renderTable(rows) {
-  const tb = $("#rows");
-  if (!S.loaded) { tb.replaceChildren(h("tr", null, h("td", { colspan: "6" }, h("div", { class: "skel line" })))); return; }
-  if (!rows.length) { tb.replaceChildren(h("tr", null, h("td", { colspan: "6", class: "dim", text: "Aramaya uyan çekim yok." }))); return; }
-  tb.replaceChildren(...rows.map((r) => {
-    const st = etkin(r), d = durumOf(st), revN = revlerOf(r).length, w = isOf(r);
-    const tr = h("tr", { tabindex: "0" },
-      h("td", { class: "name" }, h("div", { class: "who" }, av(r.egitmen), h("div", null, h("b", { text: r.egitmen }), r.sira ? h("small", { text: "#" + r.sira }) : null))),
-      h("td", { class: "dim" }, yabanci(r) ? r.dil + " · " : "", cekimAdi(r)),
-      h("td", null, h("span", { class: "pill", style: `--c:${cssVar(d.renk)}`, text: d.ad + (w ? " · " + w.ad.toLocaleLowerCase("tr") : st === "revize" ? " · " + ASAMALAR[asamaIdx(asamaOf(r))].kart.toLocaleLowerCase("tr") : "") })),
-      h("td", { class: "dim", text: r.teslim ? fmtKisa(r.teslim) : "—" }),
-      h("td", { class: "dim", text: revN ? String(revN) : "—" }),
-      h("td", { class: "dim", text: fmtGoreli(r.guncelleme) }),
-    );
-    tr.addEventListener("click", () => openItem(r.id));
-    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") openItem(r.id); });
-    return tr;
-  }));
+/* ---------- video sayfası ---------- */
+function openPage(id, opts = {}) {
+  S.current = id; S.view = "page"; S.secim = null; S.yeni = !id;
+  try { history.pushState({ v: id || "yeni" }, "", "#v=" + (id || "yeni")); } catch {}
+  renderPage(opts);
+  scrollTo(0, 0);
+  if (opts.focus) setTimeout(() => { const e = $(opts.focus); if (e) e.focus(); }, 60);
+}
+function closePage(push = true) {
+  S.view = "home"; S.current = null; S.yeni = false; stopMedia();
+  if (push) { try { history.pushState(null, "", S.sekme === "yabanci" ? "#yabanci" : location.pathname + location.search); } catch {} }
+  renderHome(); scrollTo(0, 0);
+}
+addEventListener("popstate", () => {
+  const m = location.hash.match(/^#v=(.+)$/);
+  if (m && (m[1] === "yeni" || S.data.cekimler.some((x) => x.id === m[1]))) { S.current = m[1] === "yeni" ? null : m[1]; S.yeni = m[1] === "yeni"; S.view = "page"; renderPage(); }
+  else if (S.view === "page") closePage(false);
+});
+$("#btn-back").addEventListener("click", () => closePage());
+$("#home-link").addEventListener("click", (e) => { e.preventDefault(); if (S.view === "page") closePage(); else scrollTo(0, 0); });
+const refreshPage = () => { if (S.view === "page") renderPage(); };
+const curR = () => S.current && S.data.cekimler.find((x) => x.id === S.current);
+
+const CALLOUT = {
+  bekliyor: (r) => [SV.clock, "Bu çekim kurgu sırasında", r.teslim ? `Planlanan teslim ${fmtGun(r.teslim)}. Kurguya başlanınca bu sayfada adım adım görünecek.` : "Kurguya başlanınca bu sayfada adım adım görünecek."],
+  montajda: (r) => { const w = isOf(r); return [SV.cog, "Kurgu yapılıyor", (w ? `Şu an: ${w.ad.toLocaleLowerCase("tr")}. ` : "") + "Video hazır olunca bu sayfada izleyebileceksiniz."]; },
+  montajlandi: () => yon() ? [SV.eye, "Hocanın kontrolünde", "İlk kurgu hocaya gönderildi. Notları gelince burada ve yapılacaklar listenizde görünür."]
+    : [SV.eye, "Bu video sizin kontrolünüzde", "İzleyin; değişmesini istediğiniz yerde durdurup sağa not yazın. Bitince “Notları gönder”e basın. Değişiklik gerekmiyorsa “Onaylıyorum” deyin."],
+  revize: (r) => { const say = duzSay(r), a = asamaOf(r);
+    return [SV.note, a === "hazir" ? "Düzeltmeler bitti" : a === "isleniyor" ? (yon() ? "Notlar uygulanıyor" : "Notlarınız uygulanıyor") : (yon() ? "Notlar inceleniyor" : "Notlarınız inceleniyor"),
+      a === "hazir" ? "Videonun yeni hali hazırlanıyor; yüklenince buradan izleyebilirsiniz."
+        : say ? `${say.n} maddenin ${say.tamam} tanesi tamam. Her maddenin durumu notlar listesinde.` : "Notlar okunup kurgudaki yerlerine eşleniyor. Uygulanmaya başlayınca her madde sağda işaretlenecek."]; },
+  yayinda: () => [SV.check, "Video tamamlandı", "Bu, videonun son hali. Yine de bir şey gözünüze çarparsa not bırakabilirsiniz."],
+};
+
+function renderPage(opts = {}) {
+  $("#home").hidden = true; $("#page").hidden = false;
+  $("#btn-mode").hidden = !(yon() || S.token);
+  $("#btn-mode").textContent = S.edit ? "Düzenlemeyi kapat" : "Düzenle";
+  const r = curR();
+  if (!r && !(S.yeni && S.edit)) {
+    if (!S.loaded) return;
+    closePage(false); return;
+  }
+  if (!r) {   // yeni çekim
+    $("#pg-head").replaceChildren(h("span", { class: "av lg", style: avStyle("Yeni"), text: "+" }), h("div", null, h("h1", { text: "Yeni çekim" }), h("div", { class: "sub", text: "Bilgileri doldurup kaydedin" })));
+    $("#pg-journey").hidden = true; $("#pg-notes").hidden = true; stopMedia(); $("#pg-pending").replaceChildren(); $("#pg-plan").replaceChildren();
+    $("#pg-admin").replaceChildren(adminForm(null));
+    return;
+  }
+  const st = etkin(r), g = gor(st);
+  $("#pg-head").replaceChildren(...[av(r.egitmen, "lg"),
+    h("div", null, h("h1", { text: r.egitmen }), h("div", { class: "sub", text: [cekimAdi(r), yabanci(r) ? r.dil : null, r.sira ? "#" + r.sira : null].filter(Boolean).join(" · ") })),
+    h("span", { class: "sp" }),
+    safeUrl(r.link) ? h("a", { class: "btn", href: safeUrl(r.link), target: "_blank", rel: "noopener noreferrer" }, ico(I.dl), "İndir") : null,
+    h("span", { class: "tag", style: sv(st) }, g.ad)].filter(Boolean));
+  const [ic, b, s] = CALLOUT[st](r);
+  const j = $("#pg-journey"); j.hidden = false; j.setAttribute("style", sv(st));
+  j.replaceChildren(stepsEl(r, true), h("div", { class: "callout" }, h("span", { class: "ic" }, ico(ic)), h("div", null, h("b", { text: b }), h("span", { text: s }))));
+
+  // video ya da "henüz hazır değil"
+  const v = vimeoParse(r.vimeo);
+  if (v) { $("#pg-pending").replaceChildren(); showMedia(v, opts); }
+  else { stopMedia(); $("#pg-pending").replaceChildren(pendingEl(r)); }
+  renderPlan(r);
+  $("#pg-admin").replaceChildren(...(S.edit ? [adminForm(r)] : isAdmin() ? [h("p", { class: "muted", style: "margin:0;font-size:13.5px" }, "Aşamayı, Vimeo linkini ya da bilgileri değiştirmek için üstteki ", h("b", { text: "Düzenle" }), "'ye basın.")] : []));
+  renderNotes(r);
+  renderRail();
+}
+function pendingEl(r) {
+  const st = etkin(r), w = isOf(r), c = st === "montajda" && w ? HAT.findIndex((a) => a.id === w.adim) : -1;
+  const kurgu = st === "montajda";
+  return h("div", { class: "novideo", style: sv(st) },
+    h("span", { class: "tag" }, kurgu ? h("span", { class: "pulse" }) : null, kurgu ? "Çalışılıyor" : st === "bekliyor" ? "Sırada" : "Video bekleniyor"),
+    h("h3", { text: "Video henüz hazır değil" }),
+    h("p", { text: kurgu ? (c >= 0 ? "Kurgu adımları:" : "Kurgu adımları (sırasıyla):") : st === "bekliyor" ? "Kurguya başlanınca adımlar burada işaretlenecek." : "Video yüklenince burada izleyebileceksiniz." }),
+    kurgu || st === "bekliyor" ? h("ul", { class: "substeps" }, HAT.map((a, i) => h("li", { class: i < c ? "ok" : i === c ? "cur" : "" }, h("i"), a.ad))) : null);
 }
 
-function setDurum(id, durum) {
-  const r = S.data.cekimler.find((x) => x.id === id);
-  if (!r || !S.edit) return;
-  if (r.durum === durum && etkin(r) === durum) return;
-  mutate(() => {
-    const now = new Date().toISOString();
-    r.durum = durum; r.guncelleme = now; r.gecmis.push({ durum, tarih: now });
-    if (durum === "revize") r.rev = { asama: "geldi", tarih: now }; else delete r.rev;
-    delete r.is;   // elle taşınınca canlı iş adımı biter
-  }, `${r.egitmen} (${cekimAdi(r)}) → ${durumOf(durum).ad}`);
-  if (dlg.open && S.current === id) refreshItem();
-  if (VIDEOLU.has(durum) && !r.vimeo) openItem(id, { tab: "bilgi", focus: "#f-vimeo" });   // montajlanan videonun Vimeo linki
+// notlar paneli: düzeltme listesi (madde durumları) + yazma kutusu + gönderilen notlar
+function renderNotes(r) {
+  const box = $("#pg-notes"); box.hidden = false;
+  const st = etkin(r), video = !!vimeoParse(r.vimeo);
+  const acik = !!(REV() && S.dek);
+  const yazilir = acik && video && ["montajlandi", "revize", "yayinda"].includes(st);
+  const kayit = [...revlerOf(r), ...yorumlarOf(r)].sort((a, b) => b.ts - a.ts);
+  const taslak = taslaklar(r.id);
+  const duz = duzListe(r), say = duzSay(r);
+
+  const head = h("div", { class: "notes-h" }, h("h2", null, "Notlar ", kayit.length + taslak.length ? h("span", { text: String(kayit.length + taslak.length) }) : null),
+    h("p", { text: yazilir ? (st === "montajlandi" ? "Her not, videoyu durdurduğunuz ana eklenir." : "Yeni bir not, düzeltme isteği olarak ekibe gider.") : !video && st !== "yayinda" ? "Video hazır olunca buradan not bırakabileceksiniz." : !acik ? "Not bırakma henüz açık değil." : "Bu videoya gelen notlar." }));
+  const parts = [head];
+  const scroll = h("div", { class: "nscroll" });
+  if (say && duz) scroll.append(h("div", { class: "prog", style: sv(st === "yayinda" ? "yayinda" : "revize") }, h("b", { text: `${say.tamam} / ${say.n}` }), " ", h("span", { text: "madde tamamlandı" }), h("div", { class: "bar" }, h("i", { style: `width:${(say.tamam / Math.max(1, say.n)) * 100}%` }))));
+  if (yazilir) scroll.append(composerFor(r));
+  // taslaklar
+  if (taslak.length) scroll.append(h("p", { class: "nsec", text: "Gönderilmemiş notlarınız" }), h("ul", { class: "nlist" }, taslak.map((x, i) => noteRow({
+    sn: x.sn, metin: x.metin, dosya: x.file ? { ad: x.file.name, boyut: x.file.size } : null, badge: ["taslak", "Taslak · henüz gönderilmedi"],
+    sil: () => { taslakSil(r.id, i); renderNotes(r); renderRail(); } }))));
+  // düzeltme listesi: hocalar her maddenin durumunu görür
+  if (duz) scroll.append(h("p", { class: "nsec", text: "Düzeltme listesi" }), h("ul", { class: "nlist" }, duz.maddeler.map((m) => noteRow({
+    sn: Number.isFinite(m.sn) ? m.sn : null, tc: m.tc, metin: m.metin,
+    badge: m.durum === "yapildi" ? ["yapildi", "✓ Yapıldı"] : m.durum === "yapilamadi" ? ["yapilamadi", "Yapılamadı"] : ["bekliyor", "Sırada"], neden: m.neden }))));
+  // gönderilen notlar ve yorumlar
+  if (kayit.length) scroll.append(h("p", { class: "nsec", text: duz ? "Gönderilen notlar" : "Notlar" }), h("ul", { class: "nlist" }, kayit.map((it) => kayitEl(r, it))));
+  if (!kayit.length && !taslak.length && !duz) scroll.append(h("ul", { class: "nlist" }, h("li", { class: "note empty-note", text: yazilir ? "Henüz not yok. İlk notunuzu yukarıdan yazın." : "Henüz not yok." })));
+  parts.push(scroll);
+  // gönder / onayla
+  if (yazilir && (taslak.length || st === "montajlandi")) {
+    const gonder = h("button", { class: "btn pri lg", type: "button", disabled: !taslak.length, text: taslak.length ? `Notları montaj ekibine gönder (${taslak.length})` : "Notları montaj ekibine gönder" });
+    const durum = h("span", { class: "hint", text: taslak.length ? "Notlarınız gönderilene kadar yalnız bu cihazda durur." : "" });
+    gonder.addEventListener("click", () => notlariGonder(r, gonder, durum));
+    const onay = st === "montajlandi" && !taslak.length && !yon() ? h("button", { class: "btn ok", type: "button" }, ico(SV.check), "Değişiklik gerekmiyor, onaylıyorum") : null;
+    if (onay) onay.addEventListener("click", async () => {
+      if (!onay.dataset.emin) { onay.dataset.emin = "1"; onay.lastChild.textContent = "Emin misiniz? Evet, video hazır"; return; }
+      onay.disabled = true;
+      try { await notYaz(r.id, "onay", "Video onaylandı", null, null); render(); toast("Teşekkürler! Video tamamlandı olarak işaretlendi."); }
+      catch { onay.disabled = false; toast("Gönderilemedi. İnternet bağlantınızı kontrol edin.", true); }
+    });
+    parts.push(h("div", { class: "notes-f" }, gonder, onay, durum));
+  }
+  box.replaceChildren(...parts);
+}
+function noteRow(x) {
+  const tcEl = Number.isFinite(x.sn) ? h("button", { class: "ts mono", type: "button", title: "Videoda bu ana git", text: fmtSure(x.sn), onclick: () => seek(x.sn) })
+    : x.tc ? h("span", { class: "ts mono", text: x.tc.replace(/^00:/, "") }) : h("span", { class: "ts none", text: "Genel" });
+  return h("li", { class: "note" }, tcEl,
+    x.metin ? h("p", { text: x.metin }) : h("p", { class: "muted", text: x.dosya ? "Dosya eklendi" : "" }),
+    x.dosya ? h("span", { class: "file" }, ico(SV.file), h("span", { text: x.dosya.ad + (x.dosya.boyut ? ` · ${Math.max(1, Math.round(x.dosya.boyut / 1024))} KB` : "") }), x.indir || null) : null,
+    h("span", { class: "meta" }, x.badge ? h("span", { class: "st-badge " + x.badge[0], text: x.badge[1] }) : null, x.yazan ? x.yazan : null, x.zaman ? h("time", { text: x.zaman }) : null,
+      x.sil ? h("button", { class: "del", type: "button", text: x.silMetin || "Sil", onclick: x.sil }) : null),
+    x.neden ? h("span", { class: "why", text: x.neden }) : null);
+}
+function kayitEl(r, it) {
+  const li = h("li", { class: "note" }, h("span", { class: "ts none", text: "…" }), h("p", { class: "muted", text: "Yükleniyor…" }));
+  const doldur = (k) => {
+    const ad = k.yazan || (it.eski ? "Yüklenen dosya" : "İsimsiz");
+    const silebilir = !it.eski && (S.edit || (k.yazanId && k.yazanId === S.myKeyId));
+    let indir = null;
+    if (k.dosya) {
+      indir = h("button", { class: "btn small", type: "button", text: "İndir" });
+      indir.addEventListener("click", async () => { indir.disabled = true; try { await downloadRevize(k.dosya.path); } catch { indir.textContent = "İndirilemedi"; } finally { indir.disabled = false; } });
+    }
+    const yeni = noteRow({ sn: Number.isFinite(k.sn) ? k.sn : null, metin: k.metin, dosya: k.dosya, indir,
+      badge: it.tur === "yorum" ? ["yorum", "Yorum"] : null, yazan: ad, zaman: fmtGoreli(k.tarih || new Date(it.ts).toISOString()),
+      sil: silebilir ? async (e) => {
+        const b = e.currentTarget;
+        if (!b.dataset.onay) { b.dataset.onay = "1"; b.textContent = "Silinsin mi? Evet"; return; }
+        b.disabled = true;
+        try { await notSil(r.id, it.path, k); render(); } catch { b.disabled = false; b.textContent = "Silinemedi"; }
+      } : null });
+    li.replaceWith(yeni);
+  };
+  if (it.eski) setTimeout(() => doldur({ metin: "", yazan: "", tarih: new Date(it.ts).toISOString(), dosya: { path: it.path, ad: "Revize dosyası" } }), 0);
+  else if (NOTLAR.has(it.path)) setTimeout(() => doldur(NOTLAR.get(it.path)), 0);
+  else notOku(it.path).then((k) => { doldur(k); renderRail(); }).catch(() => li.replaceChildren(h("span"), h("p", { class: "muted", text: "Bu kayıt okunamadı." })));
+  return li;
 }
 
-/* ---------- çekim paneli ---------- */
-const dlg = $("#dlg-item");
-for (const d of DURUMLAR) $("#f-durum").append(h("option", { value: d.id, text: d.ad }));
+// taslak notlar: gönderilene kadar bu cihazda (metin localStorage'da, eklenen dosya yalnız bu oturumda)
+const TASLAK = new Map();
+function taslaklar(cid) {
+  if (!TASLAK.has(cid)) { let a = []; try { a = JSON.parse(store.get("trigemy_taslak_" + cid) || "[]"); } catch {} TASLAK.set(cid, Array.isArray(a) ? a : []); }
+  return TASLAK.get(cid);
+}
+const taslakKaydet = (cid) => store.set("trigemy_taslak_" + cid, taslaklar(cid).length ? JSON.stringify(taslaklar(cid).map(({ sn, metin }) => ({ sn, metin }))) : null);
+function taslakEkle(cid, x) { taslaklar(cid).push(x); taslaklar(cid).sort((a, b) => (a.sn ?? -1) - (b.sn ?? -1)); taslakKaydet(cid); }
+function taslakSil(cid, i) { taslaklar(cid).splice(i, 1); taslakKaydet(cid); }
+async function notlariGonder(r, btn, durum) {
+  const list = taslaklar(r.id); if (!list.length) return;
+  btn.disabled = true;
+  let ok = 0;
+  try {
+    while (list.length) {
+      const x = list[0];
+      durum.textContent = x.file ? `“${x.file.name}” yükleniyor…` : `Gönderiliyor… (${ok + 1})`;
+      await notYaz(r.id, "revize", x.metin || "", Number.isFinite(x.sn) ? x.sn : null, x.file || null);
+      list.shift(); taslakKaydet(r.id); ok++;
+    }
+    render();
+    toast(`${ok} not montaj ekibine ulaştı. Düzeltmeleri bu sayfadan takip edebilirsiniz.`);
+  } catch {
+    taslakKaydet(r.id); render();
+    toast("Bazı notlar gönderilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.", true);
+  }
+}
+const KABUL = ".pdf,.doc,.docx,.txt,.rtf,.odt,.pages,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*";
+// yazma kutusu: sayfa yenilense de aynı öğe kalır (yazılan metin kaybolmaz)
+const COMP = { cid: null, el: null };
+function composerFor(r) {
+  if (COMP.cid === r.id && COMP.el) { stampLabel(); return COMP.el; }
+  let file = null, zaman = true;
+  const ta = h("textarea", { id: "c-metin", rows: "3", "aria-label": "Not", placeholder: "Örn. Burada hoca cümleyi tekrar ediyor, kesilebilir." });
+  const tchip = h("button", { class: "tchip", type: "button", id: "c-stamp", title: "Notu videonun bu anına bağla / bağlama" }, ico(SV.clock, 14), h("span", { id: "c-stamp-t" }));
+  const fileIn = h("input", { type: "file", class: "sr", accept: KABUL });
+  const upl = h("label", { class: "upl" }, fileIn, ico(SV.file), h("span", null, "Notlarınız Word, PDF ya da metin dosyasında mı? ", h("b", { text: "Dosyayı ekleyin" })));
+  const chipBox = h("span", { class: "file-chip", hidden: true });
+  const ekle = h("button", { class: "btn pri", type: "button", text: "Not ekle" });
+  const status = h("p", { class: "cstatus", role: "status" });
+  const box = h("div", { class: "compose" }, ta, h("div", { class: "crow" }, tchip, chipBox, h("span", { class: "sp" }), ekle), upl, status);
+  function setFile(f) {
+    if (f && f.size > MAX_DOSYA) { status.textContent = "Dosya 15 MB'tan büyük olamaz."; return; }
+    status.textContent = ""; file = f || null; fileIn.value = "";
+    chipBox.hidden = !file;
+    chipBox.replaceChildren(...(file ? [h("span", { text: file.name }), h("button", { type: "button", "aria-label": "Dosyayı çıkar", text: "×", onclick: () => setFile(null) })] : []));
+    upl.hidden = !!file;
+  }
+  fileIn.addEventListener("change", () => setFile(fileIn.files[0]));
+  box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("over"); });
+  box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); });
+  box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("over"); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+  tchip.addEventListener("click", () => { zaman = !zaman; tchip.dataset.kapali = zaman ? "" : "1"; stampLabel(); });
+  ta.addEventListener("focus", () => { if (P.player) P.player.pause().catch(() => {}); });   // yazarken video dursun, an kaymasın
+  ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ekle.click(); } });
+  ekle.addEventListener("click", () => {
+    const metin = ta.value.trim();
+    if (!metin && !file) { status.textContent = "Notunuzu yazın ya da bir dosya ekleyin."; ta.focus(); return; }
+    const sn = zaman && P.player && P.t >= 0.5 ? Math.round(P.t * 10) / 10 : null;
+    taslakEkle(r.id, { sn, metin, file });
+    ta.value = ""; setFile(null); status.textContent = "";
+    renderNotes(r); renderRail(); ta.focus();
+  });
+  COMP.cid = r.id; COMP.el = box;
+  setTimeout(stampLabel, 0);
+  return box;
+}
+function stampLabel() {
+  const t = $("#c-stamp-t"), c = $("#c-stamp");
+  if (!t || !c) return;
+  const kapali = c.dataset.kapali === "1", oynadi = P.player && P.t >= 0.5;
+  c.classList.toggle("off", kapali || !oynadi);
+  t.textContent = kapali ? "Belirli bir ana bağlı değil" : oynadi ? fmtSure(P.t) + " anına eklenecek" : "Videoyu oynatınca o ana eklenir";
+}
 
-function openItem(id, opts = {}) {
-  const r = id ? S.data.cekimler.find((x) => x.id === id) : null;
-  S.current = r ? r.id : null;
+// yönetici: Claude'un planı (hocalar görmez; ozel.json'dan gelir)
+const TURLER = [["kesim", "kesim"], ["aci", "açı"], ["ses", "ses"], ["slayt", "slayt / grafik"], ["renk", "renk"], ["cekim", "yeniden çekim"], ["diger", "diğer"]];
+const turAd = (t) => (TURLER.find((x) => x[0] === t) || [t, t])[1];
+function renderPlan(r) {
+  const box = $("#pg-plan"), p = r && isAdmin() ? planOf(r.id) : null;
+  if (!p || etkin(r) !== "revize") { box.replaceChildren(); return; }
+  const m = p.maddeler || [];
+  const say = {}; for (const x of m) say[x.tur || "diger"] = (say[x.tur || "diger"] || 0) + 1;
+  const soru = m.filter((x) => x.durum === "soru").length, yapildi = m.filter((x) => x.durum === "yapildi" || x.durum === "yapilamadi").length;
+  const acts = h("div", { class: "acts" });
+  if (p.onay) acts.append(h("span", { class: "ok-line", text: `Onaylandı · ${fmtGoreli(p.onay.tarih)}${p.onay.secilen ? ` · ${p.onay.secilen.length} madde` : ""}${yapildi ? ` · ${yapildi}/${m.length} tamam` : ""}` }));
+  else if (m.length) {
+    if (S.secim) acts.append(
+      h("button", { class: "btn pri", type: "button", text: `Seçilen ${S.secim.size} maddeyi onayla`, disabled: !S.secim.size, onclick: () => onayla(r, [...S.secim].sort((a, b) => a - b)) }),
+      h("button", { class: "btn", type: "button", text: "Vazgeç", onclick: () => { S.secim = null; renderPlan(r); } }));
+    else acts.append(
+      h("button", { class: "btn warm", type: "button", text: "Onayla, başla", onclick: () => onayla(r, null) }),
+      h("button", { class: "btn", type: "button", text: "Maddeleri seç", onclick: () => { S.secim = new Set(m.map((_, i) => i).filter((i) => m[i].durum !== "soru")); renderPlan(r); } }));
+  }
+  const list = h("div", { class: "plist" });
+  for (const [t] of TURLER.concat([...new Set(m.map((x) => x.tur || "diger"))].filter((t) => !TURLER.some((x) => x[0] === t)).map((t) => [t, t]))) {
+    const items = m.map((x, i) => [x, i]).filter(([x]) => (x.tur || "diger") === t);
+    if (!items.length) continue;
+    list.append(h("div", { class: "grp", text: turAd(t) }));
+    for (const [x, i] of items) {
+      const sec = S.secim ? S.secim.has(i) : null, done = sec != null ? sec : x.durum === "yapildi";
+      const ck = h("span", { class: "ck", role: "checkbox", "aria-checked": String(done), title: S.secim ? "Plana dahil et" : "Yapıldı olarak işaretle" }, ico(I.chk2, 12));
+      ck.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (S.secim) { S.secim.has(i) ? S.secim.delete(i) : S.secim.add(i); renderPlan(r); return; }
+        if (!S.edit) return;
+        planMutate(r.id, (pp) => { pp.maddeler[i].durum = pp.maddeler[i].durum === "yapildi" ? "plan" : "yapildi"; });
+      });
+      const row = h("div", { class: "it" + (done ? " done" : "") }, ck, x.tc ? h("span", { class: "tc mono", text: x.tc }) : h("span"), h("p", { text: x.metin || "" }),
+        h("span", { class: "s" + (x.durum === "soru" ? " ask" : ""), text: x.durum === "yapildi" ? "Yapıldı" : x.durum === "yapilamadi" ? "Yapılamadı" : x.durum === "soru" ? "Size soruldu" : "Planda", title: x.not || x.neden || null }));
+      row.addEventListener("click", () => { if (Number.isFinite(x.sn)) seek(x.sn); });
+      list.append(row);
+    }
+  }
+  box.replaceChildren(h("section", { class: "private" },
+    h("div", { class: "ph" }, ico(I.spark), "Claude'un düzeltme planı", h("span", { class: "lock-tag" }, ico(I.lock, 12), "Yalnız yönetici")),
+    h("p", { text: p.ozet || `${m.length} madde okundu ve kurgudaki yerlerine eşlendi.${soru ? ` ${soru} madde sizin kararınız.` : ""}` }),
+    m.length ? h("div", { class: "kinds" }, TURLER.filter(([t]) => say[t]).map(([t, ad]) => h("div", null, h("b", { text: String(say[t]) }), ad))) : null,
+    acts, m.length ? list : null));
+}
+async function onayla(r, secilen) {
+  if (!S.edit) { banner("Onaylamak için önce Düzenle ile düzenleme modunu açın.", "--st-revize"); scrollTo(0, 0); return; }
+  const now = new Date().toISOString();
+  const n = secilen ? secilen.length : (planOf(r.id).maddeler || []).length;
   S.secim = null;
-  if (!r) S.tab = "bilgi";
-  else if (opts.tab) S.tab = opts.tab;
-  else S.tab = VIDEOLU.has(etkin(r)) || revlerOf(r).length ? "revize" : yorumlarOf(r).length ? "yorum" : "bilgi";
+  planMutate(r.id, (p) => { p.onay = { tarih: now, secilen }; p.asama = "onaylandi"; });
+  mutate(() => { r.rev = { asama: "isleniyor", tarih: now, n, bitti: 0 }; }, `${r.egitmen} revize planı onaylandı`);
+  toast("Plan onaylandı; Claude işe başlayacak.");
+}
 
-  // düzenleme formu
+// yönetici (düzenleme modu): kart bilgileri
+function adminForm(r) {
+  const f = (id, label, el) => h("label", null, label, Object.assign(el, { id }));
+  const inp = (attrs) => h("input", attrs);
+  const durumSel = h("select", null, DURUMLAR.map((d) => h("option", { value: d.id, text: gor(d.id).ad + " (" + d.ad + ")" })));
+  const turSel = h("select", null, ["Teorik", "Klinik", "Ofis"].map((t) => h("option", { text: t })));
+  const form = h("form", { class: "admin", id: "item-form", novalidate: true },
+    h("h3", null, ico(SV.cog), r ? "Yönetim" : "Çekim bilgileri", h("small", { text: "yalnız montaj ekibi görür" })),
+    h("div", { class: "grid2" }, f("f-durum", "Aşama", durumSel), f("f-teslim", "Teslim tarihi", inp({ type: "date" }))),
+    f("f-vimeo", "Vimeo linki", inp({ type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false", placeholder: "https://vimeo.com/…" })),
+    h("p", { class: "field-hint", id: "f-vimeo-hint", role: "status" }),
+    h("div", { class: "grid2" }, f("f-egitmen", "Eğitmen", inp({ autocomplete: "off", required: true })), f("f-ad", "Çekim adı", inp({ autocomplete: "off", placeholder: "Ör. W&H Ofis Çekimi" }))),
+    h("div", { class: "grid2" }, f("f-tur", "Çekim türü", turSel), f("f-dil", "Dil", inp({ autocomplete: "off", placeholder: "Türkçe", list: "diller" }))),
+    h("datalist", { id: "diller" }, ["Türkçe", "İngilizce", "Arapça", "Almanca", "Fransızca", "Rusça", "İspanyolca", "Azerice"].map((x) => h("option", { value: x }))),
+    h("div", { class: "grid2" }, f("f-sira", "Sıra no", inp({ type: "number", min: "1", step: "1", inputmode: "numeric" })), f("f-link", "İndirme linki", inp({ type: "url", inputmode: "url", autocomplete: "off", placeholder: "https://" }))),
+    f("f-not", "İç not (yalnız ekip)", h("textarea", { rows: "2" })),
+    h("p", { class: "form-err", id: "f-err", role: "alert" }),
+    h("div", { class: "acts" }, h("button", { class: "btn pri", type: "submit", text: r ? "Kaydet" : "Çekimi ekle" }), h("span", { class: "sp" }),
+      r ? h("button", { class: "btn danger", type: "button", id: "btn-del", text: "Sil" }) : h("button", { class: "btn", type: "button", text: "Vazgeç", onclick: () => closePage() }),
+      h("span", { id: "del-confirm", hidden: true }, "Silinsin mi? ", h("button", { class: "btn danger solid", type: "button", id: "btn-del-yes", text: "Evet, sil" }))));
+  $("#pg-admin").replaceChildren(form);   // alanlar id ile doldurulsun diye önce yerleştir
   $("#f-egitmen").value = r?.egitmen || "";
   $("#f-tur").value = r?.tur || "Teorik";
   $("#f-durum").value = r?.durum || "bekliyor";
@@ -713,157 +986,21 @@ function openItem(id, opts = {}) {
   $("#f-not").value = r?.not || "";
   $("#f-link").value = r?.link || "";
   $("#f-vimeo").value = r?.vimeo || "";
-  $("#f-err").textContent = "";
-  $("#f-vimeo-hint").textContent = "";
-  $("#del-confirm").hidden = true;
-
-  showMedia(r ? vimeoParse(r.vimeo) : null, opts);
-  refreshItem(opts);
-  if (!dlg.open) dlg.showModal();
-  $(".d-b").scrollTop = 0;
-  for (const c of document.querySelectorAll(".card")) c.classList.toggle("sel", c.dataset.id === S.current);
-  if (S.edit && !r) $("#f-egitmen").focus();
-  if (S.edit && opts.focus) setTimeout(() => $(opts.focus).focus(), 50);
-}
-// paneli o anki veriyle yeniden çizer (formdaki yazılara dokunmaz)
-function refreshItem(opts = {}) {
-  if (!dlg.open && !opts) return;
-  const r = S.current && S.data.cekimler.find((x) => x.id === S.current);
-  if (!r && !S.edit) return;
-  const st = r ? etkin(r) : "bekliyor";
-  const a = $("#item-av");
-  a.textContent = r ? basHarf(r.egitmen) : "+"; a.setAttribute("style", avStyle(r ? r.egitmen : "Yeni"));
-  $("#item-title").textContent = r ? r.egitmen : "Yeni çekim";
-  $("#item-eyebrow").textContent = r ? [yabanci(r) ? r.dil : null, cekimAdi(r), r.sira ? "#" + r.sira : null, r.teslim && (r.durum === "bekliyor" || r.durum === "montajda") ? "Teslim " + fmtKisa(r.teslim) : null].filter(Boolean).join(" · ") : "Bilgileri doldurup kaydet";
-
-  // durum
-  $("#item-status").hidden = !r;
-  if (r) $("#item-status").replaceChildren(...DURUMLAR.map((d) => h("button", {
-    type: "button", style: `--c:${cssVar(d.renk)}`, "aria-pressed": String(st === d.id), disabled: !S.edit,
-    title: S.edit ? `${d.ad} aşamasına taşı` : null, onclick: () => setDurum(r.id, d.id),
-  }, h("i"), d.ad)));
-  const wi = r && isOf(r);
-  $("#item-now").hidden = !wi;
-  if (wi) $("#item-now").replaceChildren(nowLine(wi));
-
-  // sekmeler
-  const tabs = $("#item-tabs");
-  tabs.hidden = !r;
+  $("#f-vimeo").addEventListener("input", vimeoHint);
+  form.addEventListener("submit", (e) => { e.preventDefault(); formKaydet(r); });
   if (r) {
-    refreshTabsCount(r);
-    for (const b of tabs.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === S.tab));
+    $("#btn-del").addEventListener("click", () => { $("#del-confirm").hidden = false; $("#btn-del").hidden = true; });
+    $("#btn-del-yes").addEventListener("click", () => {
+      mutate(() => { S.data.cekimler = S.data.cekimler.filter((x) => x.id !== r.id); }, `${r.egitmen} (${cekimAdi(r)}) silindi`);
+      closePage(); toast("Çekim silindi.");
+    });
   }
-  const thread = !!r && (S.tab === "revize" || S.tab === "yorum");
-  $("#item-thread-pane").hidden = !thread;
-  $("#item-view").hidden = !r || S.tab !== "bilgi" || S.edit;
-  const formda = S.edit && (S.tab === "bilgi" || !r);
-  $("#item-edit").hidden = !formda;
-  $("#edit-acts").hidden = !formda;
-  $("#btn-del").hidden = !r;
-
-  // indirme linki
-  const link = r && safeUrl(r.link);
-  $("#item-dl").replaceChildren(...(link ? [h("a", { class: "btn", href: link, target: "_blank", rel: "noopener noreferrer" }, ico(I.dl), "Videoyu indir")] : []));
-  $("#item-foot").hidden = !link && !formda;
-
-  renderPlan(r);
-  if (r && S.tab === "bilgi" && !S.edit) renderFacts(r);
-  if (thread) renderExtra(r);
-  else $("#item-revplan").replaceChildren();
-  renderRail();
+  return form;
 }
-for (const b of document.querySelectorAll("#item-tabs [data-tab]")) b.addEventListener("click", () => { S.tab = b.dataset.tab; refreshItem(); });
-
-function renderFacts(r) {
-  const st = etkin(r), d = durumOf(st);
-  const fact = (label, val) => h("div", { class: "fact" }, h("span", { text: label }), typeof val === "string" ? h("b", { text: val }) : val);
-  $("#item-view").replaceChildren(...[
-    h("div", { class: "facts" },
-      fact("Durum", h("span", { class: "pill", style: `--c:${cssVar(d.renk)}`, text: d.ad })),
-      fact("Çekim", cekimAdi(r)),
-      fact("Teslim", r.teslim ? fmtGun(r.teslim) : "—"),
-      fact("Dil", r.dil || "Türkçe")),
-    r.not ? [h("p", { class: "sec-title", text: "Not" }), h("div", { class: "note-box", text: r.not })] : null,
-    r.gecmis.length ? [h("p", { class: "sec-title", text: "Süreç" }),
-      h("ol", { class: "timeline" }, [...r.gecmis].reverse().map((g) => h("li", { style: `--c:${cssVar(durumOf(g.durum).renk)}` },
-        h("span", null, durumOf(g.durum).ad, g.oto ? h("small", { text: " · revize gelince otomatik" }) : null), h("time", { datetime: g.tarih, text: fmtGun(g.tarih) }))))] : null,
-  ].flat().filter(Boolean));
-}
-
-// yönetici: Claude'un planı (hocalar görmez; ozel.json'dan gelir)
-const TURLER = [["kesim", "kesim"], ["aci", "açı"], ["ses", "ses"], ["slayt", "slayt / grafik"], ["renk", "renk"], ["cekim", "yeniden çekim"], ["diger", "diğer"]];
-const turAd = (t) => (TURLER.find((x) => x[0] === t) || [t, t])[1];
-function renderPlan(r) {
-  const box = $("#item-plan"), p = r && isAdmin() ? planOf(r.id) : null;
-  if (!p || etkin(r) !== "revize") { box.replaceChildren(); return; }
-  const m = p.maddeler || [];
-  const say = {}; for (const x of m) say[x.tur || "diger"] = (say[x.tur || "diger"] || 0) + 1;
-  const soru = m.filter((x) => x.durum === "soru").length, yapildi = m.filter((x) => x.durum === "yapildi").length;
-  const acts = h("div", { class: "acts" });
-  if (p.onay) {
-    acts.append(h("span", { class: "ok-line", text: `Onaylandı · ${fmtGoreli(p.onay.tarih)}${p.onay.secilen ? ` · ${p.onay.secilen.length} madde` : ""}${yapildi ? ` · ${yapildi}/${m.length} yapıldı` : ""}` }));
-  } else if (m.length) {
-    if (S.secim) {
-      acts.append(
-        h("button", { class: "btn pri", type: "button", text: `Seçilen ${S.secim.size} maddeyi onayla`, disabled: !S.secim.size, onclick: () => onayla(r, [...S.secim].sort((a, b) => a - b)) }),
-        h("button", { class: "btn", type: "button", text: "Vazgeç", onclick: () => { S.secim = null; refreshItem(); } }));
-    } else {
-      acts.append(
-        h("button", { class: "btn pri", type: "button", text: "Onayla, başla", onclick: () => onayla(r, null) }),
-        h("button", { class: "btn", type: "button", text: "Maddeleri seç", onclick: () => { S.secim = new Set(m.map((_, i) => i).filter((i) => m[i].durum !== "soru")); S.tab = "revize"; refreshItem(); } }));
-    }
-  }
-  box.replaceChildren(h("div", { class: "private" },
-    h("div", { class: "ph" }, ico(I.spark), "Claude'un planı", h("span", { class: "lock-tag" }, ico(I.lock, 12), "Yalnız sen")),
-    h("p", { text: p.ozet || `${m.length} madde okundu ve kurgudaki yerlerine eşlendi.${soru ? ` ${soru} madde senin kararın.` : ""}` }),
-    m.length ? h("div", { class: "kinds" }, TURLER.filter(([t]) => say[t]).map(([t, ad]) => h("div", null, h("b", { text: String(say[t]) }), ad))) : null,
-    acts));
-}
-async function onayla(r, secilen) {
-  if (!S.edit) { banner("Onaylamak için önce Düzenle ile düzenleme modunu aç.", "--st-revize"); return; }
-  const now = new Date().toISOString();
-  const n = secilen ? secilen.length : (planOf(r.id).maddeler || []).length;
-  S.secim = null;
-  planMutate(r.id, (p) => { p.onay = { tarih: now, secilen }; p.asama = "onaylandi"; });
-  mutate(() => { r.rev = { asama: "isleniyor", tarih: now, n, bitti: 0 }; }, `${r.egitmen} revize planı onaylandı`);
-  refreshItem();
-}
-function planList(r) {
-  const p = isAdmin() ? planOf(r.id) : null;
-  if (!p || !(p.maddeler || []).length || etkin(r) !== "revize") return [];
-  const out = [];
-  const gruplar = TURLER.map(([t]) => t).concat([...new Set(p.maddeler.map((x) => x.tur || "diger"))].filter((t) => !TURLER.some((x) => x[0] === t)));
-  for (const t of gruplar) {
-    const items = p.maddeler.map((x, i) => [x, i]).filter(([x]) => (x.tur || "diger") === t);
-    if (!items.length) continue;
-    out.push(h("div", { class: "grp", text: turAd(t) }));
-    for (const [x, i] of items) {
-      const sec = S.secim ? S.secim.has(i) : null;
-      const done = sec != null ? sec : x.durum === "yapildi";
-      const ck = h("span", { class: "ck", role: "checkbox", "aria-checked": String(done), title: S.secim ? "Plana dahil et" : "Yapıldı olarak işaretle" }, ico(I.chk2, 12));
-      ck.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (S.secim) { S.secim.has(i) ? S.secim.delete(i) : S.secim.add(i); refreshItem(); return; }
-        if (!S.edit) return;
-        planMutate(r.id, (pp) => { pp.maddeler[i].durum = pp.maddeler[i].durum === "yapildi" ? "plan" : "yapildi"; });
-      });
-      const row = h("div", { class: "it" + (done ? " done" : ""), "data-i": String(i) }, ck,
-        x.tc ? h("span", { class: "tc", text: x.tc }) : h("span"),
-        h("p", { text: x.metin || "" }),
-        h("span", { class: "s" + (x.durum === "soru" ? " ask" : ""), text: x.durum === "yapildi" ? "Yapıldı" : x.durum === "soru" ? "Sana soruldu" : "Planda", title: x.not || null }));
-      row.addEventListener("click", () => { if (Number.isFinite(x.sn)) seek(x.sn); markRail("p" + i); });
-      out.push(row);
-    }
-  }
-  out.push(h("div", { class: "grp", text: "Gelen istekler" }));
-  return out;
-}
-
-$("#item-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  if (!S.edit) return dlg.close();
+function formKaydet(r) {
+  if (!S.edit) return;
   const egitmen = $("#f-egitmen").value.trim();
-  if (!egitmen) { $("#f-err").textContent = "Eğitmen adını yaz."; return; }
+  if (!egitmen) { $("#f-err").textContent = "Eğitmen adını yazın."; $("#f-egitmen").focus(); return; }
   const sira = parseInt($("#f-sira").value, 10);
   const val = {
     egitmen, tur: $("#f-tur").value, durum: $("#f-durum").value, sira: Number.isFinite(sira) ? sira : null,
@@ -872,36 +1009,43 @@ $("#item-form").addEventListener("submit", (e) => {
   };
   if (val.link && !safeUrl(val.link)) { $("#f-err").textContent = "İndirme linki http:// ya da https:// ile başlamalı."; return; }
   const vraw = $("#f-vimeo").value.trim(), vv = vimeoParse(vraw);
-  if (vraw && !vv) { $("#f-err").textContent = "Vimeo linki tanınmadı. vimeo.com/… biçiminde bir link yapıştır."; return; }
+  if (vraw && !vv) { $("#f-err").textContent = "Vimeo linki tanınmadı. vimeo.com/… biçiminde bir link yapıştırın."; return; }
   val.vimeo = vv ? vv.url : "";
   const now = new Date().toISOString();
-  const r = S.current && S.data.cekimler.find((x) => x.id === S.current);
   if (r) {
     mutate(() => {
       if (r.durum !== val.durum) { r.gecmis.push({ durum: val.durum, tarih: now }); if (val.durum === "revize") r.rev = { asama: "geldi", tarih: now }; else delete r.rev; delete r.is; }
       delete r.disk;   // eski "medya başka diskte" alanı artık kullanılmıyor
       Object.assign(r, val, { guncelleme: now });
     }, `${val.egitmen} (${cekimAdi(val)}) güncellendi`);
+    toast("Kaydedildi.");
   } else {
-    mutate(() => S.data.cekimler.push({ id: uid(), ...val, guncelleme: now, gecmis: [{ durum: val.durum, tarih: now }] }),
-      `${val.egitmen} (${cekimAdi(val)}) eklendi`);
+    const id = uid();
+    mutate(() => S.data.cekimler.push({ id, ...val, guncelleme: now, gecmis: [{ durum: val.durum, tarih: now }] }), `${val.egitmen} (${cekimAdi(val)}) eklendi`);
+    toast("Çekim eklendi.");
+    S.yeni = false; S.current = id;
+    try { history.replaceState({ v: id }, "", "#v=" + id); } catch {}
+    renderPage();
   }
-  dlg.close();
-});
-$("#btn-del").addEventListener("click", () => { $("#del-confirm").hidden = false; $("#btn-del").hidden = true; });
-$("#btn-del-yes").addEventListener("click", () => {
-  const r = S.data.cekimler.find((x) => x.id === S.current);
-  if (r) mutate(() => { S.data.cekimler = S.data.cekimler.filter((x) => x.id !== r.id); }, `${r.egitmen} (${cekimAdi(r)}) silindi`);
-  dlg.close();
-});
-for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
-for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
-dlg.addEventListener("close", () => { S.secim = null; for (const c of document.querySelectorAll(".card.sel")) c.classList.remove("sel"); });
+}
+function vimeoHint() {
+  const raw = $("#f-vimeo").value.trim(), v = vimeoParse(raw), hint = $("#f-vimeo-hint");
+  hint.style.color = "";
+  if (!raw) hint.textContent = "";
+  else if (!v) { hint.style.color = "var(--danger)"; hint.textContent = "Bu bir Vimeo linki değil. Ör. https://vimeo.com/123456789"; }
+  else {
+    hint.style.color = "var(--ok)"; hint.textContent = "Video bulundu. Kaydedince oynatıcı gelir.";
+    vimeoInfo(v).then((d) => {
+      if ($("#f-vimeo") && $("#f-vimeo").value.trim() !== raw) return;
+      hint.textContent = d && d.title ? `Video bulundu: ${d.title}. Kaydedince oynatıcı gelir.` : "Video bulundu. Oynatıcı açılmazsa Vimeo'da videonun gömme (embed) iznini kontrol edin.";
+    });
+  }
+}
 
 /* ---------- düzenleme modu ---------- */
 const authDlg = $("#dlg-auth");
 $("#btn-mode").addEventListener("click", () => {
-  if (S.edit) { S.edit = false; syncChip(); render(); if (dlg.open) refreshItem(); return; }
+  if (S.edit) { S.edit = false; syncChip(); render(); return; }
   if (!API) { banner("GitHub deposu ayarlı değil: index.html içindeki TRIGEMY ayarını doldur.", "--danger"); return; }
   if (S.token) { enterEdit(); return; }
   $("#f-token").value = ""; $("#auth-err").textContent = "";
@@ -929,22 +1073,33 @@ async function enterEdit() {
   render();
   await load({ quiet: true });          // güncel hali ve sha'yı al
   syncChip("Düzenleme açık", "var(--ok)");
-  if (dlg.open) refreshItem();
+  render();
 }
 function logout(msg) {
   S.token = null; S.edit = false; store.set(TOKEN_KEY, null);
   syncChip(); render();
   if (msg) banner(msg, "--danger");
 }
+$("#btn-edit-foot").addEventListener("click", () => $("#btn-mode").click());
 
 /* ---------- kilit ve erişim anahtarları ---------- */
 function showLock() {
   S.edit = false; syncChip();
-  $("#main").hidden = true; $("#lock").hidden = false; $("#btn-mode").hidden = true; $("#tabs").hidden = true; $("#cmd").hidden = true;
+  $("#main").hidden = true; $("#lock").hidden = false; $("#btn-mode").hidden = true; $("#search").hidden = true; $("#me").hidden = true;
   $("#lock-pass").value = ""; $("#lock-err").textContent = "";
   $("#lock-pass").focus();
 }
-function showMain() { $("#lock").hidden = true; $("#main").hidden = false; $("#btn-mode").hidden = false; $("#tabs").hidden = false; $("#cmd").hidden = false; }
+function showMain() {
+  $("#lock").hidden = true; $("#main").hidden = false; $("#search").hidden = false;
+  const ad = S.myKeyId ? benimAdim() : "";
+  $("#me").hidden = !ad || ad === "İsimsiz";
+  if (ad) $("#me").replaceChildren(av(ad, "sm"), h("span", { text: ad }));
+}
+// adres çubuğundaki #v=<çekim> doğrudan o videonun sayfasını açar (link paylaşılabilir)
+function rotaOku() {
+  const m = location.hash.match(/^#v=(.+)$/);
+  if (m && S.data.cekimler.some((x) => x.id === m[1])) { S.view = "page"; S.current = m[1]; }
+}
 $("#lock-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const key = $("#lock-pass").value;
@@ -957,16 +1112,18 @@ $("#lock-form").addEventListener("submit", async (e) => {
     S.dek = u.dek; S.myKeyId = u.id; S.myKeyStr = normKey(key); S.enc = true;
     if ($("#lock-remember").checked) store.set(KEY_KEY, normKey(key));
     setData(plain, S.lastDoc.anahtarlar); S.loaded = true;
-    showMain(); banner(""); render();
-    loadRevize().then(() => { autoRevize(); render(); });
-    loadOzel().then(render);
+    rotaOku(); showMain(); banner(""); render();
+    load({ quiet: true });   // kilit ekranındaki kopya eski olabilir: güncel hali oku (revize ve plan da onunla gelir)
   } catch { $("#lock-err").textContent = "Anahtar geçersiz."; $("#lock-pass").select(); }
   finally { $("#lock-btn").disabled = false; }
 });
 $("#btn-forget").addEventListener("click", () => {
-  store.set(KEY_KEY, null); S.dek = null; S.ydek = null; S.ozel = null; S.myKeyStr = null; S.data = { cekimler: [] };
+  store.set(KEY_KEY, null); S.dek = null; S.ydek = null; S.ozel = null; S.myKeyStr = null; S.myKeyId = null; S.data = { cekimler: [] };
+  S.view = "home"; stopMedia();
   if (S.lastDoc) showLock();
 });
+for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
 
 const keysDlg = $("#dlg-keys");
 const siteUrl = () => location.origin + location.pathname;
@@ -1066,39 +1223,7 @@ function fmtSure(sn) {
 }
 const fmtTc = (sn) => { sn = Math.max(0, Math.floor(sn || 0)); return [Math.floor(sn / 3600), Math.floor(sn / 60) % 60, sn % 60].map((x) => String(x).padStart(2, "0")).join(":"); };
 
-function vimeoThumb(r, v) {
-  const dur = h("span", { class: "du" }), marks = h("span", { class: "marks", hidden: true });
-  const b = h("button", { class: "thumb", type: "button", style: `--g:${THUMB[hashOf(r.egitmen) % THUMB.length]}`, "aria-label": `${r.egitmen} videosunu izle`,
-    onclick: (e) => { e.stopPropagation(); openItem(r.id, { play: true }); } }, h("span", { class: "pl", "aria-hidden": "true" }, ico(I.play, 12)), marks, dur);
-  vimeoInfo(v).then((d) => {
-    const t = thumbUrl(d); if (t) b.style.backgroundImage = `url("${t}")`;
-    if (d && d.duration) {
-      dur.textContent = fmtSure(d.duration);
-      // önbellekteki revize zamanları (panel açılınca okunanlar) kart üstünde nokta olur
-      const sn = (etkin(r) === "revize" ? yeniRevler(r) : []).map((x) => NOTLAR.get(x.path)).filter((k) => k && Number.isFinite(k.sn)).map((k) => k.sn);
-      const p = isAdmin() && etkin(r) === "revize" && planOf(r.id); if (p) for (const x of p.maddeler || []) if (Number.isFinite(x.sn)) sn.push(x.sn);
-      if (sn.length) { marks.hidden = false; marks.replaceChildren(...sn.map((s) => h("i", { style: `left:${Math.min(100, (s / d.duration) * 100)}%` }))); }
-    }
-  });
-  return b;
-}
-// yönetici: montajlanan karta linki doğrudan yapıştırır
-function vimeoPaste(r) {
-  const inp = h("input", { class: "card-paste", type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false",
-    placeholder: "Vimeo linkini yapıştır", "aria-label": `${r.egitmen} için Vimeo linki`,
-    onclick: (e) => e.stopPropagation(), onkeydown: (e) => { e.stopPropagation(); if (e.key === "Enter") apply(); } });
-  function apply() {
-    const v = vimeoParse(inp.value), dolu = !!inp.value.trim();
-    inp.classList.toggle("bad", dolu && !v);
-    inp.title = dolu && !v ? "Bu bir Vimeo linki değil" : "";
-    if (v) mutate(() => { r.vimeo = v.url; r.guncelleme = new Date().toISOString(); }, `${r.egitmen} (${cekimAdi(r)}) Vimeo videosu eklendi`);
-  }
-  inp.addEventListener("paste", () => setTimeout(apply, 0));
-  inp.addEventListener("change", apply);
-  return inp;
-}
-
-// panelde oynatıcı; zaman kodu için Vimeo'nun oynatıcı kütüphanesi yalnız gerektiğinde yüklenir
+// sayfada oynatıcı; zaman kodu için Vimeo'nun oynatıcı kütüphanesi yalnız gerektiğinde yüklenir
 const P = { el: null, embed: "", player: null, t: 0, dur: 0, sdk: null };
 function loadSdk() {
   if (window.Vimeo && window.Vimeo.Player) return Promise.resolve();
@@ -1110,11 +1235,14 @@ function showMedia(v, opts = {}) {
   stopMedia();
   const ifr = h("iframe", { src: v.embed + (opts.play ? "&autoplay=1" : ""), title: "Vimeo videosu", allowfullscreen: true,
     allow: "autoplay; fullscreen; picture-in-picture; clipboard-write", referrerpolicy: "strict-origin-when-cross-origin" });
-  const box = $("#item-media");
-  box.replaceChildren(h("div", { class: "player" }, ifr),
-    h("div", { class: "media-bar" }, h("span", { id: "rail-t", text: "0:00" }), h("div", { class: "rail", id: "rail" }, h("span", { class: "pos" })), h("span", { id: "rail-d", text: "" }),
-      h("a", { href: v.url, target: "_blank", rel: "noopener noreferrer", title: "Vimeo'da aç" }, "Vimeo ↗")));
-  box.hidden = false;
+  const rail = h("div", { class: "rail", id: "rail", title: "Videoda bir ana gitmek için tıklayın" }, h("span", { class: "pos" }));
+  rail.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button") || !P.dur) return;
+    const b = rail.getBoundingClientRect(); seek(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * P.dur);
+  });
+  $("#pg-media").replaceChildren(h("div", { class: "player-box" }, h("div", { class: "player" }, ifr),
+    h("div", { class: "media-bar" }, h("span", { id: "rail-t", class: "mono", text: "0:00" }), rail, h("span", { id: "rail-d", class: "mono", text: "" }),
+      h("a", { href: v.url, target: "_blank", rel: "noopener noreferrer", title: "Vimeo'da aç" }, "Vimeo ↗"))));
   P.el = ifr; P.embed = v.embed; P.t = 0; P.dur = 0;
   vimeoInfo(v).then((d) => { if (d && d.duration && P.el === ifr) { P.dur = d.duration; $("#rail-d").textContent = fmtSure(d.duration); renderRail(); } });
   loadSdk().then(() => {
@@ -1135,54 +1263,26 @@ function tick() {
 function stopMedia() {
   if (P.player) { try { P.player.destroy(); } catch {} }
   P.el = null; P.embed = ""; P.player = null; P.t = 0; P.dur = 0;
-  const box = $("#item-media"); box.replaceChildren(); box.hidden = true;
+  const box = $("#pg-media"); if (box) box.replaceChildren();
 }
 function seek(sn) {
   if (!P.player) return;
   P.player.setCurrentTime(sn).then(() => P.player.play()).catch(() => {});
 }
-// oynatıcının altındaki çubuk: revize / plan maddeleri nokta olarak, tıklanınca o ana gider
+// oynatıcının altındaki çubuk: notlar ve düzeltme maddeleri işaret olarak; tıklanınca o ana gider
 function renderRail() {
-  const rail = $("#rail"), r = S.current && S.data.cekimler.find((x) => x.id === S.current);
+  const rail = $("#rail"), r = curR();
   if (!rail || !r || !P.dur) return;
-  const pts = [];
-  const p = isAdmin() && etkin(r) === "revize" ? planOf(r.id) : null;
-  if (p) (p.maddeler || []).forEach((x, i) => { if (Number.isFinite(x.sn)) pts.push({ key: "p" + i, sn: x.sn, cls: x.durum === "yapildi" ? "done" : "", t: (x.tc || fmtTc(x.sn)) + " · " + (x.metin || "") }); });
-  for (const it of revOf(r.id).notlar) {
+  const pts = [], d = duzListe(r);
+  if (d) for (const m of d.maddeler) if (Number.isFinite(m.sn)) pts.push({ sn: m.sn, cls: m.durum === "yapildi" ? "yapildi" : m.durum === "yapilamadi" ? "yapilamadi" : "", t: (m.tc || fmtTc(m.sn)) + " · " + (m.metin || "") });
+  for (const x of taslaklar(r.id)) if (Number.isFinite(x.sn)) pts.push({ sn: x.sn, cls: "taslak", t: fmtSure(x.sn) + " · " + (x.metin || "") });
+  if (!d) for (const it of [...revlerOf(r), ...yorumlarOf(r)]) {
     const k = NOTLAR.get(it.path);
-    if (k && Number.isFinite(k.sn) && (it.tur === "revize" ? !p && S.tab !== "yorum" : S.tab === "yorum")) pts.push({ key: it.path, sn: k.sn, cls: it.tur === "yorum" ? "yor" : "", t: fmtSure(k.sn) + " · " + (k.metin || "").slice(0, 80) });
+    if (k && Number.isFinite(k.sn)) pts.push({ sn: k.sn, cls: it.tur === "yorum" ? "yor" : "", t: fmtSure(k.sn) + " · " + (k.metin || "").slice(0, 80) });
   }
   rail.replaceChildren(h("span", { class: "pos", style: `width:${Math.min(100, (P.t / P.dur) * 100)}%` }),
-    ...pts.map((x) => h("button", { type: "button", class: x.cls, "data-k": x.key, title: x.t, "aria-label": x.t, style: `left:${Math.min(100, (x.sn / P.dur) * 100)}%`,
-      onclick: () => { seek(x.sn); markRail(x.key); } })));
+    ...pts.map((x) => h("button", { type: "button", class: x.cls, title: x.t, "aria-label": x.t, style: `left:${Math.min(100, (x.sn / P.dur) * 100)}%`, onclick: () => seek(x.sn) })));
 }
-function markRail(key) {
-  for (const b of document.querySelectorAll("#rail button")) b.classList.toggle("on", b.dataset.k === key);
-  for (const e of document.querySelectorAll("#item-revplan .it")) e.classList.toggle("on", "p" + e.dataset.i === key);
-}
-function stampLabel() {
-  const t = $("#c-stamp-t"), c = $("#c-stamp");
-  if (!t) return;
-  t.textContent = fmtSure(P.t) + " anına bağla";
-  if (c && !c.dataset.elle && P.t >= 1) c.checked = true;   // video oynatıldıysa yorum o ana bağlanır (kişi kapatmadıysa)
-}
-function vimeoHint() {
-  const raw = $("#f-vimeo").value.trim(), v = vimeoParse(raw), hint = $("#f-vimeo-hint");
-  hint.style.color = "";
-  if (!raw) hint.textContent = "";
-  else if (!v) { hint.style.color = "var(--danger)"; hint.textContent = "Bu bir Vimeo linki değil. Ör. https://vimeo.com/123456789"; }
-  else {
-    hint.style.color = "var(--ok)"; hint.textContent = "Video bulundu.";
-    vimeoInfo(v).then((d) => {
-      if ($("#f-vimeo").value.trim() !== raw) return;
-      hint.textContent = d && d.title ? `Video bulundu: ${d.title}` : "Video bulundu. Oynatıcı açılmazsa Vimeo'da videonun gömme (embed) iznini kontrol et.";
-    });
-  }
-  if (dlg.open) showMedia(v);
-}
-$("#f-vimeo").addEventListener("input", vimeoHint);
-// pencere hangi yoldan kapanırsa kapansın video da durur; close olayı arka plandaki sekmede gecikebiliyor
-new MutationObserver(() => { if (!dlg.open) stopMedia(); }).observe(dlg, { attributes: true, attributeFilter: ["open"] });
 
 /* ---------- yorumlar ve revizeler ----------
    Hocalar ve ekip ayrı bir depoya (ör. Trigemy-revize) yazar; yalnız o depoya yazabilen anahtar şifreli veride durur.
@@ -1190,6 +1290,7 @@ new MutationObserver(() => { if (!dlg.open) stopMedia(); }).observe(dlg, { attri
      <çekim>/yorum/<zaman>-<rastgele>.enc    yorum
      <çekim>/revize/<zaman>-<rastgele>.enc   revize isteği (isteğe bağlı ek dosyayla)
      <çekim>/ek/<zaman>-<rastgele>.enc       revize isteğine eklenen dosya
+     <çekim>/onay/<zaman>-<rastgele>.enc     hoca "değişiklik gerekmiyor" dedi (kart Tamamlandı'ya geçer)
      <çekim>/<zaman>-<rastgele>.enc          eski sürümde tek başına yüklenen revize dosyası
    Yazanın adı, girdiği erişim anahtarının adıdır (yönetici her kişiye ayrı anahtar üretir). */
 const REV = () => (S.data.yukleme && S.data.yukleme.token && S.data.yukleme.repo ? S.data.yukleme : null);
@@ -1264,7 +1365,7 @@ async function loadRevize() {
       seen.add(t.path); SHA.set(t.path, t.sha);
       if (SILINEN.has(t.path)) continue;
       let mm;
-      if ((mm = t.path.match(/^([^/]+)\/(yorum|revize)\/(\d+)-[a-z0-9]+\.enc$/))) of(mm[1]).notlar.push({ path: t.path, tur: mm[2], ts: +mm[3] });
+      if ((mm = t.path.match(/^([^/]+)\/(yorum|revize|onay)\/(\d+)-[a-z0-9]+\.enc$/))) of(mm[1]).notlar.push({ path: t.path, tur: mm[2], ts: +mm[3] });
       else if ((mm = t.path.match(/^([^/]+)\/(\d+)-[a-z0-9]+\.enc$/))) of(mm[1]).dosyalar.push({ path: t.path, ts: +mm[2], eski: true });
     }
     const now = Date.now();
@@ -1274,7 +1375,7 @@ async function loadRevize() {
     }
     for (const [path, t] of SILINEN) if (!seen.has(path) || now - t > 300000) SILINEN.delete(path);
     S.revize = m;
-    if (dlg.open) refreshItem();
+    refreshPage();
   } catch { /* liste alınamadı; sonraki tazelemede tekrar denenir */ }
 }
 
@@ -1301,12 +1402,12 @@ async function notYaz(cid, tur, metin, sn, file) {
   const dosya = file ? { path: await dosyaYukle(cid, file), ad: file.name, boyut: file.size } : null;
   const kayit = { tur, metin, sn, yazan: benimAdim(), yazanId: S.myKeyId || "", tarih: new Date().toISOString(), dosya };
   const ts = Date.now(), path = `${cid}/${tur}/${ts}-${rid()}.enc`;
-  await revPut(path, await sifreleBayt(new TextEncoder().encode(JSON.stringify(kayit))), tur === "revize" ? "Revize isteği" : "Yorum");
+  await revPut(path, await sifreleBayt(new TextEncoder().encode(JSON.stringify(kayit))), tur === "revize" ? "Revize isteği" : tur === "onay" ? "Onay" : "Yorum");
   NOTLAR.set(path, kayit);
   const n = { path, tur, ts };
   (S.revize[cid] ||= { dosyalar: [], notlar: [] }).notlar.push(n);
   BEKLEYEN.set(path, { cid, kayit: n, eklendi: Date.now() });
-  if (tur === "revize") autoRevize();
+  if (tur === "revize" || tur === "onay") autoRevize();
 }
 async function notOku(path) {
   if (!NOTLAR.has(path)) NOTLAR.set(path, JSON.parse(new TextDecoder().decode(await cozBayt(await revGet(path)))));
@@ -1317,135 +1418,6 @@ async function notSil(cid, path, kayit) {
   if (kayit && kayit.dosya && SHA.has(kayit.dosya.path)) revDel(kayit.dosya.path).catch(() => {});
   const e = S.revize[cid]; if (e) e.notlar = e.notlar.filter((x) => x.path !== path);
   BEKLEYEN.delete(path); SILINEN.set(path, Date.now());
-}
-
-const KABUL = ".pdf,.doc,.docx,.txt,.rtf,.odt,.pages,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*";
-
-// Revizeler / Yorumlar sekmesi: kayıt listesi + yazma kutusu
-function renderExtra(r) {
-  const tur = S.tab === "yorum" ? "yorum" : "revize";
-  $("#item-revplan").replaceChildren(...(tur === "revize" ? planList(r) : []));
-  const box = $("#item-composer");
-  const acik = REV() && S.dek, video = !!vimeoParse(r.vimeo);
-  const yazilir = tur === "yorum" || VIDEOLU.has(etkin(r)) || video;
-  if (acik && yazilir) {
-    if (!box.firstChild || box.firstChild.dataset.tur !== tur || box.firstChild.dataset.cid !== r.id) box.replaceChildren(composer(r, tur, video));
-  } else if (!acik && S.edit && yazilir) {
-    // revize deposu ve yükleme anahtarı girilmemiş: kimse revize yazamaz, ne yapılacağı söylenir
-    box.replaceChildren(h("div", { class: "note-box", id: "rev-kapali" }, "Revize ve yorum için kurulum gerekli: ",
-      h("button", { class: "linkish", type: "button", text: "Erişim anahtarları", onclick: () => { dlg.close(); $("#btn-keys").click(); } }),
-      " → Revize dosyası yükleme bölümü."));
-  } else box.replaceChildren();
-  renderThread();
-}
-
-function composer(r, tur, video) {
-  let file = null;
-  const ta = h("textarea", { id: "c-metin", rows: "3", "aria-label": tur === "revize" ? "Revize isteği" : "Yorum",
-    placeholder: tur === "revize" ? "Neyin değişmesi gerekiyor? Ör. 12:40'taki slayt yanlış, bir sonrakiyle değişmeli." : "Yorumunu yaz…" });
-  const stamp = video ? h("label", { class: "check stamp-check" }, h("input", { type: "checkbox", id: "c-stamp" }), h("span", { id: "c-stamp-t", text: "0:00 anına bağla" })) : null;
-  const fileIn = h("input", { type: "file", class: "sr", id: "c-file", accept: KABUL });
-  const fileBtn = tur === "revize" ? h("label", { class: "btn small file-btn" }, fileIn, "Dosya ekle") : null;
-  const fileChip = h("span", { class: "file-chip", hidden: true });
-  const send = h("button", { class: "btn pri small", type: "button", text: tur === "revize" ? "Revizeyi gönder" : "Gönder" });
-  const status = h("p", { class: "form-err", role: "status" });
-  const box = h("div", { class: "composer", "data-tur": tur, "data-cid": r.id },
-    ta,
-    h("div", { class: "composer-row" }, stamp, fileBtn, fileChip, h("span", { class: "sp" }), h("span", { class: "as-who", text: benimAdim() }), send),
-    status);
-  function setFile(f) {
-    if (f && f.size > MAX_DOSYA) { status.style.color = ""; status.textContent = "Dosya 15 MB'tan büyük olamaz."; return; }
-    file = f || null; fileIn.value = "";
-    fileChip.hidden = !file;
-    fileChip.replaceChildren(...(file ? [h("span", { text: file.name }), h("button", { type: "button", class: "linkish", "aria-label": "Dosyayı çıkar", text: "×", onclick: () => setFile(null) })] : []));
-  }
-  fileIn.addEventListener("change", () => setFile(fileIn.files[0]));
-  if (tur === "revize") {
-    box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("over"); });
-    box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); });
-    box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("over"); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
-  }
-  if (stamp) stamp.querySelector("input").addEventListener("change", (e) => { e.target.dataset.elle = "1"; });
-  ta.addEventListener("focus", () => { if (P.player) P.player.pause().catch(() => {}); });   // yazarken video dursun, an kaymasın
-  ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send.click(); } });
-  send.addEventListener("click", async () => {
-    const metin = ta.value.trim();
-    status.style.color = "";
-    if (!metin && !file) { status.textContent = tur === "revize" ? "Revize isteğini yaz ya da dosya ekle." : "Yorumunu yaz."; ta.focus(); return; }
-    const chk = $("#c-stamp");
-    const sn = chk && chk.checked ? Math.round(P.t * 10) / 10 : null;
-    send.disabled = true; status.style.color = "var(--muted)"; status.textContent = file ? `“${file.name}” yükleniyor…` : "Gönderiliyor…";
-    try {
-      await notYaz(r.id, tur, metin, sn, file);
-      ta.value = ""; setFile(null);
-      status.style.color = "var(--ok)"; status.textContent = tur === "revize" ? "Revize isteğin iletildi." : "Yorumun eklendi.";
-      render(); refreshItem();
-    } catch {
-      status.style.color = ""; status.textContent = "Gönderilemedi. İnternet bağlantını kontrol edip tekrar dene.";
-    } finally { send.disabled = false; }
-  });
-  setTimeout(stampLabel, 0);
-  return box;
-}
-function refreshTabsCount(r) {
-  $("#tab-rev-n").textContent = revlerOf(r).length ? String(revlerOf(r).length) : "";
-  $("#tab-yor-n").textContent = yorumlarOf(r).length ? String(yorumlarOf(r).length) : "";
-}
-
-function renderThread() {
-  const ul = $("#thread"), r = S.current && S.data.cekimler.find((x) => x.id === S.current);
-  if (!ul || !r) return;
-  const tur = S.tab === "yorum" ? "yorum" : "revize";
-  const items = (tur === "yorum" ? yorumlarOf(r) : revlerOf(r)).slice().sort((a, b) => b.ts - a.ts);
-  if (!items.length) {
-    ul.replaceChildren(h("li", { class: "thread-empty", text: tur === "yorum" ? "Henüz yorum yok." : VIDEOLU.has(etkin(r)) ? "Henüz revize isteği yok." : "Montaj bitince revize istekleri burada görünecek." }));
-    return;
-  }
-  ul.replaceChildren(...items.map((it) => notEl(r, it)));
-}
-function notEl(r, it) {
-  const li = h("li", { class: "note" + (it.eski || it.tur === "revize" ? " revize" : "") });
-  if (it.eski) { fillNote(li, r, it, { tur: "revize", metin: "", yazan: "", tarih: new Date(it.ts).toISOString(), dosya: { path: it.path, ad: "Revizyon dosyası" } }); return li; }
-  const k = NOTLAR.get(it.path);
-  if (k) fillNote(li, r, it, k);
-  else {
-    li.append(h("div", { class: "skel line" }));
-    notOku(it.path).then((k2) => { li.replaceChildren(); fillNote(li, r, it, k2); renderRail(); })
-      .catch(() => li.replaceChildren(h("span", { class: "muted", text: "Bu kayıt okunamadı." })));
-  }
-  return li;
-}
-function fillNote(li, r, it, k) {
-  const ad = k.yazan || (it.eski ? "Yüklenen dosya" : "İsimsiz");
-  const silebilir = !it.eski && (S.edit || (k.yazanId && k.yazanId === S.myKeyId));
-  const head = h("div", { class: "note-head" }, h("b", { text: ad }),
-    h("time", { datetime: k.tarih, title: fmtSaat(Date.parse(k.tarih) || it.ts), text: fmtGoreli(k.tarih) }));
-  if (silebilir) {
-    const del = h("button", { class: "linkish note-del", type: "button", text: "Sil" });
-    del.addEventListener("click", async () => {
-      if (!del.dataset.onay) { del.dataset.onay = "1"; del.textContent = "Silinsin mi? Evet"; return; }
-      del.disabled = true;
-      try { await notSil(r.id, it.path, k); render(); refreshItem(); }
-      catch { del.disabled = false; del.textContent = "Silinemedi"; }
-    });
-    head.append(del);
-  }
-  const body = h("div", { class: "note-body" }, head,
-    Number.isFinite(k.sn) ? h("button", { class: "tc", type: "button", title: "Videoda bu ana git", text: fmtTc(k.sn), onclick: () => { seek(k.sn); markRail(it.path); } }) : null,
-    k.metin ? h("div", { class: "note-text", text: k.metin }) : null,
-    k.dosya ? fileRow(k.dosya, it.eski) : null);
-  li.append(it.eski ? h("span", { class: "av", style: avStyle("dosya"), "aria-hidden": "true", text: "↥" }) : av(ad), body);
-}
-function fileRow(d, eski) {
-  const name = h("span", { text: d.ad + (d.boyut ? ` · ${Math.max(1, Math.round(d.boyut / 1024))} KB` : "") });
-  const btn = h("button", { class: "btn small", type: "button", text: "İndir" });
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    try { const hd = await downloadRevize(d.path); if (eski) name.textContent = hd.ad + (hd.yukleyen ? " · " + hd.yukleyen : ""); }
-    catch { btn.textContent = "İndirilemedi"; }
-    finally { btn.disabled = false; }
-  });
-  return h("div", { class: "note-file" }, name, btn);
 }
 
 // yönetici: revize yükleme ayarı
@@ -1479,37 +1451,27 @@ function renderRevSettings() {
 }
 
 /* ---------- araç çubuğu ---------- */
-for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => { S.view = b.dataset.view; store.set("trigemy_view", S.view); render(); });
-// Türkçe / yabancı dil sekmesi; linke #yabanci eklenirse doğrudan o sekme açılır
-for (const b of document.querySelectorAll("[data-sekme]")) b.addEventListener("click", () => {
-  S.sekme = b.dataset.sekme; store.set("trigemy_sekme", S.sekme);
-  try { history.replaceState(null, "", S.sekme === "yabanci" ? "#yabanci" : location.pathname + location.search); } catch {}
-  render();
-});
-for (const b of document.querySelectorAll("[data-tur]")) b.addEventListener("click", () => {
-  S.tur = b.dataset.tur;
-  for (const x of document.querySelectorAll("[data-tur]")) x.setAttribute("aria-pressed", String(x === b));
-  render();
-});
-let qt; $("#q").addEventListener("input", (e) => { clearTimeout(qt); qt = setTimeout(() => { S.q = trLower(e.target.value.trim()); render(); }, 120); });
-$("#btn-add").addEventListener("click", () => openItem(null));
+let qt; $("#q").addEventListener("input", (e) => { clearTimeout(qt); qt = setTimeout(() => { S.q = trLower(e.target.value.trim()); if (S.view === "page") closePage(); else renderHome(); }, 120); });
+$("#btn-add").addEventListener("click", () => openPage(null));
 $("#btn-theme").addEventListener("click", () => {
   const root = document.documentElement;
-  const koyu = root.dataset.theme ? root.dataset.theme === "dark" : !matchMedia("(prefers-color-scheme: light)").matches;
+  const koyu = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
   root.dataset.theme = koyu ? "light" : "dark";
   store.set("trigemy_tema", root.dataset.theme);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !document.querySelector("dialog[open]")) { e.preventDefault(); $("#q").focus(); }
+  const yazi = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if (e.key === "/" && !yazi && !document.querySelector("dialog[open]")) { e.preventDefault(); $("#q").focus(); }
+  if (e.key === "Escape" && S.view === "page" && !yazi && !document.querySelector("dialog[open]")) closePage();
 });
-addEventListener("beforeunload", (e) => { if (S.dirty || S.saving || S.ozelDirty) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", (e) => { if (S.dirty || S.saving || S.ozelDirty || [...TASLAK.values()].some((a) => a.some((x) => x.file))) { e.preventDefault(); e.returnValue = ""; } });
 
-// arada bir tazele; düzenleyen kişi de ekibin değişikliklerini görsün (kaydedilmemiş değişiklik ya da açık pencere yokken)
-const tazelenir = () => !document.hidden && S.loaded && $("#lock").hidden && !S.dirty && !S.saving && !document.querySelector("dialog[open]");
+// arada bir tazele; yazı yazılırken, düzenleme formu açıkken ya da pencere açıkken bekler
+const yaziyor = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.id !== "q";
+const tazelenir = () => !document.hidden && S.loaded && $("#lock").hidden && !S.dirty && !S.saving && !document.querySelector("dialog[open]") && !yaziyor() && !(S.view === "page" && S.edit);
 setInterval(() => { if (tazelenir()) load({ quiet: true }); }, 180000);
 // bir videonun üzerinde çalışılırken izleyenler adımı (Renderlanıyor…) daha sık görsün
 setInterval(() => { if (tazelenir() && S.data.cekimler.some(isOf)) load({ quiet: true }); }, 45000);
-setInterval(renderLive, 60000);
 document.addEventListener("visibilitychange", () => { if (tazelenir()) load({ quiet: true }); });
 
 showMain();

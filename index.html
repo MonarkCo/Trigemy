@@ -3,176 +3,101 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Trigemy · Montaj Takibi</title>
-<meta name="description" content="Trigemy eğitim videolarının montaj sürecini gösteren takip panosu.">
+<title>Trigemy · Video Takibi</title>
+<meta name="description" content="Trigemy eğitim videolarının kurgu sürecini gösteren takip sayfası.">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#08090e">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308090e'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%237383ff'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#f5f6fa">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2311131f'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%237383ff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500&display=swap">
 <script>
   // Verinin tutulduğu GitHub deposu (değişiklikler buradaki data.json'a kaydedilir)
   window.TRIGEMY = { owner: "MonarkCo", repo: "Trigemy", branch: "main", path: "data.json" };
   // tema: kişinin seçimi bu cihazda saklanır, yoksa sistem teması
   try { const t = localStorage.getItem("trigemy_tema"); if (t) document.documentElement.dataset.theme = t; } catch {}
 </script>
-<link rel="stylesheet" href="style.css?v=13">
-<script src="app.js?v=13" defer></script>
+<link rel="stylesheet" href="style.css?v=20">
+<script src="app.js?v=20" defer></script>
 </head>
 <body>
 <header class="top">
   <div class="top-in">
-    <div class="brand"><img src="logo.png" alt="Trigemy" width="140" height="45"><span>Montaj Takibi</span></div>
-    <nav class="tabs" id="tabs" role="tablist" aria-label="Eğitmen dili">
-      <button type="button" role="tab" data-sekme="tr" aria-selected="true">Türkçe <b id="tab-tr-n">0</b></button>
-      <button type="button" role="tab" data-sekme="yabanci" aria-selected="false">Yabancı dil <b id="tab-yab-n">0</b></button>
-    </nav>
+    <a class="logo" href="./" id="home-link" aria-label="Trigemy · tüm videolar"></a>
+    <span class="app-name">Video Takibi</span>
     <span class="sp"></span>
-    <span class="live" id="live" hidden><i></i><span id="live-t"></span></span>
     <span class="sync" id="sync" hidden></span>
-    <label class="cmd" id="cmd"><span class="sr">Eğitmen ara</span>
-      <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="m14 14 4 4"/></svg>
-      <input id="q" type="search" placeholder="Eğitmen ya da çekim ara" autocomplete="off"><kbd aria-hidden="true">/</kbd>
-    </label>
-    <button class="ib" id="btn-theme" type="button" title="Açık / koyu tema" aria-label="Temayı değiştir">
-      <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg>
-    </button>
-    <button class="btn" id="btn-mode" type="button">Düzenle</button>
+    <label class="search" id="search"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="m14 14 4 4"/></svg><span class="sr">Ara</span><input id="q" type="search" placeholder="Hoca ya da video ara" autocomplete="off"></label>
+    <button class="ib" id="btn-theme" type="button" title="Açık / koyu tema" aria-label="Temayı değiştir"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg></button>
+    <button class="btn" id="btn-mode" type="button" hidden>Düzenle</button>
+    <span class="me" id="me" hidden></span>
   </div>
 </header>
 
 <section class="lock" id="lock" hidden aria-labelledby="lock-title">
-  <form class="lock-card surface" id="lock-form">
-    <img src="logo.png" alt="Trigemy" class="lock-logo">
-    <h2 id="lock-title">Montaj Takibi</h2>
-    <p class="muted">Sana verilen erişim anahtarını gir.</p>
+  <form class="lock-card" id="lock-form">
+    <span class="logo lg" aria-hidden="true"></span>
+    <h2 id="lock-title">Video Takibi</h2>
+    <p class="muted">Size verilen erişim anahtarını girin.</p>
     <label><span class="sr">Erişim anahtarı</span><input id="lock-pass" type="password" autocomplete="current-password" placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false" required></label>
     <label class="check"><input id="lock-remember" type="checkbox" checked> Bu cihazda hatırla</label>
     <p class="form-err" id="lock-err" role="alert"></p>
-    <button class="btn pri" type="submit" id="lock-btn">Aç</button>
+    <button class="btn pri lg" type="submit" id="lock-btn">Aç</button>
   </form>
 </section>
 
 <main class="wrap" id="main" hidden>
-  <div class="head"><h1>Montaj süreci</h1><p id="head-sub">Veriler yükleniyor…</p></div>
-
-  <section class="hero" aria-label="Genel durum">
-    <div class="surface prog">
-      <div class="prog-top"><b class="mono"><span id="pct">0</span><small>%</small></b><p id="done-line">tamamlandı</p></div>
-      <div class="track" id="track" aria-hidden="true"></div>
-      <div class="legend" id="legend" role="group" aria-label="Aşamaya göre süz"></div>
-    </div>
-    <div class="surface stats" id="stats"></div>
-  </section>
-
-  <section class="now-box" id="now" aria-label="Şu an üzerinde çalışılan videolar" aria-live="polite" hidden></section>
-  <section class="alerts" id="alerts" aria-label="Gelen revizeler"></section>
   <p class="banner" id="banner" hidden></p>
-
-  <section class="bar" aria-label="Görünüm ve filtre">
-    <h2>Pano</h2>
-    <div class="seg" role="group" aria-label="Görünüm">
-      <button type="button" data-view="pano" aria-pressed="true"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3.5" width="4" height="13" rx="1.2"/><rect x="8.5" y="3.5" width="4" height="9" rx="1.2"/><rect x="14" y="3.5" width="3" height="11" rx="1.2"/></svg>Pano</button>
-      <button type="button" data-view="liste" aria-pressed="false"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5h12M4 10h12M4 14.5h12"/></svg>Liste</button>
-    </div>
-    <div class="seg" role="group" aria-label="Çekim türü">
-      <button type="button" data-tur="" aria-pressed="true">Tümü</button>
-      <button type="button" data-tur="Teorik" aria-pressed="false">Teorik</button>
-      <button type="button" data-tur="Klinik" aria-pressed="false">Klinik</button>
-      <button type="button" data-tur="Ofis" aria-pressed="false">Ofis</button>
-    </div>
-    <span class="sp"></span>
-    <button class="btn" id="btn-keys" type="button" hidden><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="12" r="3.5"/><path d="m9.5 9.5 7-7M14 5l2 2"/></svg>Erişim anahtarları</button>
-    <button class="btn pri" id="btn-add" type="button" hidden><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>Yeni çekim</button>
-  </section>
-
-  <section id="view-pano" class="board" aria-label="Montaj panosu"></section>
-  <section id="view-liste" class="list surface" aria-label="Montaj listesi" hidden>
-    <table class="table">
-      <thead><tr><th>Eğitmen</th><th>Çekim</th><th>Durum</th><th>Teslim</th><th>Revize</th><th>Güncelleme</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-  </section>
-
-  <footer class="foot">
-    <span id="foot-upd"></span>
-    <button class="linkish" type="button" id="btn-forget">Bu cihazda kilitle</button>
-  </footer>
-</main>
-
-<!-- çekim ayrıntısı: sağdan açılan panel -->
-<dialog id="dlg-item" class="drawer" aria-labelledby="item-title">
-  <form id="item-form" method="dialog">
-    <header class="d-h">
-      <span class="av lg" id="item-av" aria-hidden="true"></span>
-      <div class="d-ttl"><h3 id="item-title">—</h3><p id="item-eyebrow">—</p></div>
-      <button class="ib" type="button" data-close aria-label="Kapat"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
-    </header>
-
-    <div class="d-b">
-      <div class="media" id="item-media" hidden></div>
-      <div class="st-row" id="item-status" role="group" aria-label="Durum"></div>
-      <div id="item-now" hidden></div>
-      <div id="item-plan"></div>
-
-      <div class="dtabs" id="item-tabs" role="tablist">
-        <button type="button" role="tab" data-tab="revize">Revizeler <b id="tab-rev-n"></b></button>
-        <button type="button" role="tab" data-tab="yorum">Yorumlar <b id="tab-yor-n"></b></button>
-        <button type="button" role="tab" data-tab="bilgi">Bilgi</button>
-      </div>
-
-      <div id="item-thread-pane">
-        <div id="item-revplan"></div>
-        <ul class="thread" id="thread"></ul>
-        <div id="item-composer"></div>
-      </div>
-
-      <div id="item-view" class="facts-pane"></div>
-
-      <div id="item-edit" class="form" hidden>
-        <label>Eğitmen<input id="f-egitmen" autocomplete="off" required></label>
-        <div class="grid2">
-          <label>Çekim türü<select id="f-tur"><option>Teorik</option><option>Klinik</option><option>Ofis</option></select></label>
-          <label>Durum<select id="f-durum"></select></label>
-        </div>
-        <div class="grid2">
-          <label>Sıra no<input id="f-sira" type="number" min="1" step="1" inputmode="numeric"></label>
-          <label>Teslim tarihi<input id="f-teslim" type="date"></label>
-        </div>
-        <div class="grid2">
-          <label>Dil<input id="f-dil" list="diller" autocomplete="off" placeholder="Türkçe"></label>
-          <label>Çekim adı<input id="f-ad" autocomplete="off" placeholder="Ör. W&amp;H Ofis Çekimi"></label>
-        </div>
-        <datalist id="diller"><option value="Türkçe"><option value="İngilizce"><option value="Arapça"><option value="Almanca"><option value="Fransızca"><option value="Rusça"><option value="İspanyolca"><option value="Azerice"></datalist>
-        <label>Vimeo linki<input id="f-vimeo" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://vimeo.com/…"></label>
-        <p class="field-hint" id="f-vimeo-hint" role="status"></p>
-        <label>İndirme linki<input id="f-link" type="url" inputmode="url" autocomplete="off" placeholder="https://"></label>
-        <label>Not<textarea id="f-not" rows="3"></textarea></label>
-        <p class="form-err" id="f-err" role="alert"></p>
-      </div>
-    </div>
-
-    <footer class="d-f" id="item-foot">
-      <span id="item-dl"></span>
+  <!-- ana sayfa: önce sizden beklenen, sonra hazırlananlar, sırada olanlar, bitenler -->
+  <div id="home">
+    <section class="hello">
+      <div><h1 id="hello-t">Merhaba</h1><p id="hello-p">Videolar yükleniyor…</p></div>
       <span class="sp"></span>
-      <span class="edit-acts" id="edit-acts">
-        <button class="btn danger" type="button" id="btn-del">Sil</button>
-        <span class="del-confirm" id="del-confirm" hidden>Silinsin mi? <button class="btn danger solid" type="button" id="btn-del-yes">Evet, sil</button></span>
-        <button class="btn pri" type="submit" id="btn-save">Kaydet</button>
-      </span>
+      <div class="hello-acts">
+        <button class="btn" id="btn-keys" type="button" hidden><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="12" r="3.5"/><path d="m9.5 9.5 7-7M14 5l2 2"/></svg>Erişim anahtarları</button>
+        <button class="btn pri" id="btn-add" type="button" hidden><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>Yeni çekim ekle</button>
+      </div>
+    </section>
+    <section class="todo" id="todo" aria-label="Sizin yapmanız gerekenler" hidden></section>
+    <nav class="road" id="road" aria-label="Aşamalar"></nav>
+    <div class="filters" id="filters">
+      <div class="chips" role="group" aria-label="Eğitmen dili" id="dil-chips"></div>
+      <span class="sp"></span>
+      <div class="chips" role="group" aria-label="Çekim türü" id="tur-chips"></div>
+    </div>
+    <div id="lists"></div>
+    <footer class="foot">
+      <span id="foot-upd"></span>
+      <span class="sp"></span>
+      <button class="linkish" type="button" id="btn-edit-foot" hidden>Düzenleme modu</button>
+      <button class="linkish" type="button" id="btn-forget">Bu cihazda kilitle</button>
     </footer>
-  </form>
-</dialog>
+  </div>
+  <!-- video sayfası -->
+  <div id="page" hidden>
+    <button class="back" type="button" id="btn-back"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg>Tüm videolar</button>
+    <div class="vhead" id="pg-head"></div>
+    <section class="journey" id="pg-journey"></section>
+    <div class="vgrid">
+      <div class="vleft">
+        <div id="pg-media"></div>
+        <div id="pg-pending"></div>
+        <div id="pg-plan"></div>
+        <div id="pg-admin"></div>
+      </div>
+      <aside class="notes" id="pg-notes" aria-label="Notlar"></aside>
+    </div>
+  </div>
+</main>
 
 <dialog id="dlg-auth" class="sheet small" aria-labelledby="auth-title">
   <form id="auth-form" method="dialog">
     <header class="sheet-head">
-      <div><p class="eyebrow">Yalnız pano sahibi</p><h3 id="auth-title">Düzenleme modu</h3></div>
+      <div><p class="eyebrow">Yalnız montaj ekibi</p><h3 id="auth-title">Düzenleme modu</h3></div>
       <button class="ib" type="button" data-close aria-label="Kapat"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
     </header>
     <div class="sheet-body">
-      <p class="muted">Bu depoya yazma izni olan GitHub anahtarını gir. Anahtar yalnız bu tarayıcıda saklanır.</p>
+      <p class="muted">Bu depoya yazma izni olan GitHub anahtarını girin. Anahtar yalnız bu tarayıcıda saklanır.</p>
       <label>GitHub anahtarı<input id="f-token" type="password" autocomplete="off" spellcheck="false" required></label>
       <p class="form-err" id="auth-err" role="alert"></p>
     </div>
@@ -191,7 +116,7 @@
       <button class="ib" type="button" data-close aria-label="Kapat"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
     </header>
     <div class="sheet-body">
-      <p class="muted">Her kişiye ayrı anahtar üret. Silinen anahtarla bir daha girilemez, diğerleri etkilenmez.</p>
+      <p class="muted">Her kişiye ayrı anahtar üretin. Anahtara verdiğiniz ad, o kişinin notlarının yanında görünür. Silinen anahtarla bir daha girilemez, diğerleri etkilenmez.</p>
       <div class="key-gen">
         <label>Kimin için?<input id="f-keyname" autocomplete="off" placeholder="Ör. Ayça Yılmaz"></label>
         <button class="btn pri" type="submit" id="btn-keygen">Anahtar üret</button>
@@ -209,9 +134,8 @@
       </div>
       <p class="sec-title">Verilen anahtarlar</p>
       <ul class="key-list" id="key-list"></ul>
-
-      <p class="sec-title">Revize dosyası yükleme</p>
-      <p class="muted">Hocaların revize yazabilmesi için ayrı bir depo ve yalnız o depoya yazabilen bir anahtar.</p>
+      <p class="sec-title">Not ve dosya yükleme</p>
+      <p class="muted">Hocaların not bırakabilmesi için ayrı bir depo ve yalnız o depoya yazabilen bir anahtar.</p>
       <div class="grid2">
         <label>Revize deposu<input id="f-rev-repo" autocomplete="off" spellcheck="false" placeholder="MonarkCo/Trigemy-revize"></label>
         <label>Yükleme anahtarı<input id="f-rev-token" type="password" autocomplete="off" spellcheck="false"></label>
@@ -221,5 +145,6 @@
     </div>
   </form>
 </dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

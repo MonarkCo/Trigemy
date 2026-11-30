@@ -1,13 +1,16 @@
-# Trigemy · Montaj Takibi
+# Trigemy · Video Takibi
 
-Trigemy eğitim videolarının montaj sürecini gösteren takip panosu.
+Trigemy eğitim videolarının kurgu sürecini gösteren takip sayfası.
 Adres: **https://monarkco.github.io/Trigemy/**
 
 - **Giriş:** Linki açan herkesin önüne anahtar ekranı gelir. Kullanıcı adı yok, yalnız `XXXX-XXXX-XXXX-XXXX` biçiminde bir erişim anahtarı girilir.
-- **Hocalar ve ekip:** Anahtarlarıyla girip gidişatı görür. Videosu olan kartta videoyu panoda izler; altına **yorum** ya da **revize isteği** yazar (isterse dosya ekler). Video oynatılmışsa yorum o ana bağlanır, ▶ 1:12 gibi zaman koduna tıklayınca video o ana gider. Yorumun yanında yazanın adı görünür: bu ad, kişinin erişim anahtarına verilen addır.
-- **Yabancı dil eğitmenleri:** Üstte iki sekme var: *Türkçe eğitmenler* ve *Yabancı dil eğitmenleri*. Kartın **Dil** alanına Türkçe dışında bir dil yazılırsa (İngilizce, Arapça…) kart yabancı dil sekmesine geçer; genel durum ve sayılar o sekmenin çekimlerini gösterir. Linkin sonuna `#yabanci` eklenirse sayfa doğrudan o sekmede açılır.
+- **Ana sayfa "ne yapmam gerekiyor?" sırasıyla:** *Sizi bekleyen videolar* (ilk kurgusu hazır, izlenip not bırakılacak) → *Şu an hazırlananlar* (kurguda ya da düzeltiliyor; "Şu an: Renk ayarı yapılıyor" gibi canlı adım) → *Sırada bekleyenler* → *Tamamlananlar*. Üstteki beş kutu aşamaları, ne demek olduklarını ve sayılarını gösterir; basınca yalnız o aşama kalır.
+- **Aşamalar (ekrandaki ad → verideki kimlik):** Sırada (`bekliyor`) → Kurguda (`montajda`) → Kontrolünüzde (`montajlandi`) → Düzeltiliyor (`revize`) → Tamamlandı (`yayinda`).
+- **Video sayfası:** Bir videoya basınca tam sayfa açılır (adres `#v=<çekim>`, paylaşılabilir). Solda video, sağda **Notlar**. Hoca videoyu durdurup notunu yazar; not o ana bağlanır ve videonun altındaki çubukta işaret olur. Notlar önce bu cihazda taslak kalır, **Notları montaj ekibine gönder** ile gider (her not ayrı bir revize kaydı olur). Word / PDF / metin dosyası da eklenebilir. Değişiklik gerekmiyorsa **Değişiklik gerekmiyor, onaylıyorum**: kart Tamamlandı'ya geçer (`<çekim>/onay/` kaydı). Notun yanında yazanın adı görünür: bu ad, kişinin erişim anahtarına verilen addır.
+- **Düzeltme listesi:** Claude notları maddelere ayırıp uyguladıkça her madde hocaya *Sırada · ✓ Yapıldı · Yapılamadı (+ neden)* olarak görünür (`r.duzeltme`, `pano.mjs madde` yazar; iç notlar kopyalanmaz).
+- **Yabancı dil eğitmenleri:** Ana sayfadaki *Türkçe eğitmenler / Yabancı dil eğitmenleri* düğmeleri. Kartın **Dil** alanına Türkçe dışında bir dil yazılırsa kart yabancı dil tarafına geçer. Linkin sonuna `#yabanci` eklenirse sayfa doğrudan orada açılır.
 - **Vimeo:** Montaj bitince videoyu Vimeo'ya koy; kart Montajlandı'ya geçince karttaki kutuya (ya da Düzenle penceresindeki *Vimeo linki* alanına) Vimeo linkini yapıştır; video kendiliğinden gelir. Liste dışı (unlisted) linkler ve gömme kodu da olur. Videoda Vimeo'nun gömme izni *Belirli alan adları* ise `monarkco.github.io` ekli olmalı.
-- **Yönetici (sen):** **Düzenle** ile kartları taşır, not ve link girer. **Erişim anahtarları** panelinden kişi başı anahtar üretir ya da siler.
+- **Yönetici (sen):** Üstte *Sizin yapmanız gerekenler* kutusu (yeni not geldi, plan onay bekliyor, hoca onayladı, Vimeo linki eksik, günlerdir not gelmedi, teslim geçti). **Düzenle** ile video sayfasının altındaki *Yönetim* kutusundan aşamayı, Vimeo linkini ve bilgileri değiştirir; *Yeni çekim ekle* ve **Erişim anahtarları** ana sayfada. Düzenle düğmesi yalnız yönetici anahtarıyla görünür (diğerleri için sayfanın altında *Düzenleme modu*).
 
 ## Güvenlik nasıl sağlanıyor
 
